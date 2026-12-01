@@ -52,9 +52,7 @@ class NormenScreen extends ConsumerWidget {
       children: [
         ModuleHeader(
           icon: Icons.menu_book_outlined,
-          title: standalonePortal
-              ? 'Aktenwerk · Normen-Bibliothek'
-              : 'Normen',
+          title: standalonePortal ? 'Aktenwerk · Normen-Bibliothek' : 'Normen',
           subtitle:
               'Normen-, Richtlinien- & Gesetze-Pool · Suche, KI-Chat & Gültigkeitshistorie (Von – Bis)',
           actions: isMobile
@@ -75,14 +73,18 @@ class NormenScreen extends ConsumerWidget {
                     onSelected: (a) => switch (a) {
                       _MehrAktion.jsonImport => _importJson(context, ref),
                       _MehrAktion.bulkUpload => showDialog(
-                          context: context,
-                          useRootNavigator: true,
-                          builder: (_) => const NormenPdfBulkDialog(),
-                        ),
-                      _MehrAktion.aktualitaet =>
-                        _openAktualitaetsDialog(context, ref),
-                      _MehrAktion.indexieren =>
-                        _bibliothekIndexieren(context, ref),
+                        context: context,
+                        useRootNavigator: true,
+                        builder: (_) => const NormenPdfBulkDialog(),
+                      ),
+                      _MehrAktion.aktualitaet => _openAktualitaetsDialog(
+                        context,
+                        ref,
+                      ),
+                      _MehrAktion.indexieren => _bibliothekIndexieren(
+                        context,
+                        ref,
+                      ),
                     },
                     itemBuilder: (_) => const [
                       PopupMenuItem(
@@ -171,71 +173,96 @@ class NormenScreen extends ConsumerWidget {
               .read(normenFilterProvider.notifier)
               .update((f) => f.copyWith(query: v)),
           filters: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Checkbox(
-                value: filter.nurFavoriten,
-                onChanged: (v) => ref
-                    .read(normenFilterProvider.notifier)
-                    .update((f) => f.copyWith(nurFavoriten: v ?? false)),
-              ),
-              const Text('Nur Favoriten'),
-            ]),
-            Consumer(builder: (_, ref, _) {
-              final gewerkeAsync = ref.watch(normenGewerkeProvider);
-              final gewerke = gewerkeAsync.valueOrNull ?? const <String>[];
-              if (gewerke.isEmpty) return const SizedBox.shrink();
-              return DropdownButtonHideUnderline(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: filter.nurFavoriten,
+                  onChanged: (v) => ref
+                      .read(normenFilterProvider.notifier)
+                      .update((f) => f.copyWith(nurFavoriten: v ?? false)),
+                ),
+                const Text('Nur Favoriten'),
+              ],
+            ),
+            Consumer(
+              builder: (_, ref, _) {
+                final gewerkeAsync = ref.watch(normenGewerkeProvider);
+                final gewerke = gewerkeAsync.valueOrNull ?? const <String>[];
+                if (gewerke.isEmpty) return const SizedBox.shrink();
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String?>(
+                      isExpanded: true,
+                      value: filter.gewerk,
+                      hint: const Text('Alle Gewerke'),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Alle Gewerke'),
+                        ),
+                        for (final g in gewerke)
+                          DropdownMenuItem<String?>(value: g, child: Text(g)),
+                      ],
+                      onChanged: (v) => ref
+                          .read(normenFilterProvider.notifier)
+                          .update((f) => f.copyWith(gewerkOverride: v)),
+                    ),
+                  ),
+                );
+              },
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: DropdownButtonHideUnderline(
                 child: DropdownButton<String?>(
-                  value: filter.gewerk,
-                  hint: const Text('Alle Gewerke'),
+                  isExpanded: true,
+                  value: filter.kategorie,
+                  hint: const Text('Alle Kategorien'),
                   items: [
                     const DropdownMenuItem<String?>(
-                        value: null, child: Text('Alle Gewerke')),
-                    for (final g in gewerke)
-                      DropdownMenuItem<String?>(value: g, child: Text(g)),
+                      value: null,
+                      child: Text('Alle Kategorien'),
+                    ),
+                    for (final k in normKategorien)
+                      DropdownMenuItem<String?>(value: k, child: Text(k)),
                   ],
                   onChanged: (v) => ref
                       .read(normenFilterProvider.notifier)
-                      .update((f) => f.copyWith(gewerkOverride: v)),
+                      .update((f) => f.copyWith(kategorieOverride: v)),
                 ),
-              );
-            }),
-            DropdownButtonHideUnderline(
-              child: DropdownButton<String?>(
-                value: filter.kategorie,
-                hint: const Text('Alle Kategorien'),
-                items: [
-                  const DropdownMenuItem<String?>(
-                      value: null, child: Text('Alle Kategorien')),
-                  for (final k in normKategorien)
-                    DropdownMenuItem<String?>(value: k, child: Text(k)),
-                ],
-                onChanged: (v) => ref
-                    .read(normenFilterProvider.notifier)
-                    .update((f) => f.copyWith(kategorieOverride: v)),
               ),
             ),
-            DropdownButtonHideUnderline(
-              child: DropdownButton<String?>(
-                value: filter.aktualitaetStatus,
-                hint: const Text('Jeder Gültigkeits-Status'),
-                items: const [
-                  DropdownMenuItem<String?>(
-                      value: null, child: Text('Alle (Aktuell & Historisch)')),
-                  DropdownMenuItem<String?>(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  isExpanded: true,
+                  value: filter.aktualitaetStatus,
+                  hint: const Text('Jeder Gültigkeits-Status'),
+                  items: const [
+                    DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Alle (Aktuell & Historisch)'),
+                    ),
+                    DropdownMenuItem<String?>(
                       value: 'aktuell',
-                      child: Text('Nur aktuell gültige')),
-                  DropdownMenuItem<String?>(
+                      child: Text('Nur aktuell gültige'),
+                    ),
+                    DropdownMenuItem<String?>(
                       value: 'veraltet',
-                      child: Text('Historisch / ersetzt (im Pool)')),
-                  DropdownMenuItem<String?>(
+                      child: Text('Historisch / ersetzt (im Pool)'),
+                    ),
+                    DropdownMenuItem<String?>(
                       value: '_unbekannt_oder_leer',
-                      child: Text('Noch nicht geprüft')),
-                ],
-                onChanged: (v) => ref
-                    .read(normenFilterProvider.notifier)
-                    .update((f) =>
-                        f.copyWith(aktualitaetStatusOverride: v)),
+                      child: Text('Noch nicht geprüft'),
+                    ),
+                  ],
+                  onChanged: (v) => ref
+                      .read(normenFilterProvider.notifier)
+                      .update((f) => f.copyWith(aktualitaetStatusOverride: v)),
+                ),
               ),
             ),
           ],
@@ -250,8 +277,11 @@ class NormenScreen extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
             child: Row(
               children: [
-                const Icon(Icons.filter_alt,
-                    size: 16, color: Color(0xFF5B21B6)),
+                const Icon(
+                  Icons.filter_alt,
+                  size: 16,
+                  color: Color(0xFF5B21B6),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -269,8 +299,9 @@ class NormenScreen extends ConsumerWidget {
                   label: const Text('Alle Normen zeigen'),
                   onPressed: () => ref
                       .read(normenFilterProvider.notifier)
-                      .update((f) =>
-                          f.copyWith(kiTrefferNummernOverride: null)),
+                      .update(
+                        (f) => f.copyWith(kiTrefferNummernOverride: null),
+                      ),
                 ),
               ],
             ),
@@ -278,9 +309,11 @@ class NormenScreen extends ConsumerWidget {
         async.maybeWhen(
           data: (items) => _IndexFortschrittWidget(
             normIdsMitPdf: items
-                .where((n) =>
-                    n.pdfStorageUrl != null &&
-                    n.pdfStorageUrl!.trim().isNotEmpty)
+                .where(
+                  (n) =>
+                      n.pdfStorageUrl != null &&
+                      n.pdfStorageUrl!.trim().isNotEmpty,
+                )
                 .map((n) => n.id)
                 .toList(),
           ),
@@ -293,8 +326,9 @@ class NormenScreen extends ConsumerWidget {
             data: (items) {
               if (items.isEmpty) {
                 return const EmptyListState(
-                    icon: Icons.menu_book_outlined,
-                    title: 'Keine passenden Normen gefunden');
+                  icon: Icons.menu_book_outlined,
+                  title: 'Keine passenden Normen gefunden',
+                );
               }
               final aktive = items.where((n) => n.aktiv).toList();
               final inaktive = items.where((n) => !n.aktiv).toList();
@@ -342,12 +376,16 @@ class NormenScreen extends ConsumerWidget {
     return content;
   }
 
-  Future<void> _show(BuildContext context, WidgetRef ref,
-      [NormenData? n]) async {
+  Future<void> _show(
+    BuildContext context,
+    WidgetRef ref, [
+    NormenData? n,
+  ]) async {
     await showDialog(
-        context: context,
-        useRootNavigator: true,
-        builder: (_) => _NormForm(norm: n));
+      context: context,
+      useRootNavigator: true,
+      builder: (_) => _NormForm(norm: n),
+    );
   }
 
   /// Öffnet den KI-Normen-Chat in einem eigenen Browser-Tab/Fenster
@@ -363,18 +401,25 @@ class NormenScreen extends ConsumerWidget {
   }
 
   Future<void> _bibliothekIndexieren(
-      BuildContext context, WidgetRef ref) async {
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
     final db = ref.read(appDatabaseProvider);
     final alle = await db.select(db.normen).get();
     final mitPdf = alle
-        .where((n) =>
-            n.pdfStorageUrl != null && n.pdfStorageUrl!.trim().isNotEmpty)
+        .where(
+          (n) => n.pdfStorageUrl != null && n.pdfStorageUrl!.trim().isNotEmpty,
+        )
         .toList();
     if (!context.mounted) return;
     if (mitPdf.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
           content: Text(
-              'In der Bibliothek liegen keine Normen mit Storage-PDF.')));
+            'In der Bibliothek liegen keine Normen mit Storage-PDF.',
+          ),
+        ),
+      );
       return;
     }
     final ok = await showDialog<bool>(
@@ -391,32 +436,42 @@ class NormenScreen extends ConsumerWidget {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(false),
-              child: const Text('Abbrechen')),
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Abbrechen'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(true),
-              child: const Text('Starten')),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Starten'),
+          ),
         ],
       ),
     );
     if (ok != true || !context.mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
         content: Text('Anmeldung läuft … das kann einen Moment dauern.'),
-        duration: Duration(seconds: 3)));
+        duration: Duration(seconds: 3),
+      ),
+    );
     try {
       final report = await ref
           .read(normRagServiceProvider)
           .markiereAlleZurIndexierung(mitPdf);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
           content: Text(
-              'Indexierung gestartet: ${report.angefordert} Normen angemeldet, '
-              '${report.uebersprungen} übersprungen (bereits indexiert oder ohne PDF).')));
+            'Indexierung gestartet: ${report.angefordert} Normen angemeldet, '
+            '${report.uebersprungen} übersprungen (bereits indexiert oder ohne PDF).',
+          ),
+        ),
+      );
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Fehler beim Anmelden: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Fehler beim Anmelden: $e')));
     }
   }
 
@@ -462,8 +517,9 @@ class NormenScreen extends ConsumerWidget {
     final bytes = res.files.first.bytes;
     if (bytes == null) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Datei konnte nicht gelesen werden.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Datei konnte nicht gelesen werden.')),
+        );
       }
       return;
     }
@@ -482,15 +538,18 @@ class NormenScreen extends ConsumerWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Import fehlgeschlagen: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Import fehlgeschlagen: $e')));
       }
     }
   }
 
   Future<void> _confirm(
-      BuildContext context, WidgetRef ref, NormenData n) async {
+    BuildContext context,
+    WidgetRef ref,
+    NormenData n,
+  ) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -498,12 +557,14 @@ class NormenScreen extends ConsumerWidget {
         content: Text('«${n.nummer}» wird gelöscht.'),
         actions: [
           TextButton(
-              onPressed: () =>
-                  Navigator.of(context, rootNavigator: true).pop(false),
-              child: const Text('Abbrechen')),
+            onPressed: () =>
+                Navigator.of(context, rootNavigator: true).pop(false),
+            child: const Text('Abbrechen'),
+          ),
           FilledButton.tonal(
             style: FilledButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.error),
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () =>
                 Navigator.of(context, rootNavigator: true).pop(true),
             child: const Text('Löschen'),
@@ -515,7 +576,9 @@ class NormenScreen extends ConsumerWidget {
   }
 
   Future<void> _openAktualitaetsDialog(
-      BuildContext context, WidgetRef ref) async {
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
     await showDialog(
       context: context,
       useRootNavigator: true,
@@ -625,8 +688,11 @@ class _StandaloneNormenPortalShellState
               ),
               child: Row(
                 children: [
-                  Icon(Icons.verified_user_outlined,
-                      size: 16, color: scheme.primary),
+                  Icon(
+                    Icons.verified_user_outlined,
+                    size: 16,
+                    color: scheme.primary,
+                  ),
                   const SizedBox(width: 8),
                   const Text(
                     'Mandant:',
@@ -704,8 +770,11 @@ class _NormenTabelleState extends ConsumerState<_NormenTabelle> {
 
   // Sortier-Schlüssel pro Spalte. Stringvergleich case-insensitive,
   // null bzw. leer wandert ans Ende (in beide Richtungen).
-  Comparable<Object> _key(NormenData n, int col,
-      Map<int, NormIndexStatus> statusMap) {
+  Comparable<Object> _key(
+    NormenData n,
+    int col,
+    Map<int, NormIndexStatus> statusMap,
+  ) {
     String s(String? v) => (v ?? '').toLowerCase();
     switch (col) {
       case 0:
@@ -746,7 +815,8 @@ class _NormenTabelleState extends ConsumerState<_NormenTabelle> {
   @override
   Widget build(BuildContext context) {
     final statusMapAsync = ref.watch(normIndexStatusMapProvider);
-    final statusMap = statusMapAsync.valueOrNull ?? const <int, NormIndexStatus>{};
+    final statusMap =
+        statusMapAsync.valueOrNull ?? const <int, NormIndexStatus>{};
     final items = widget.items;
     final dimmed = widget.dimmed;
     final label = widget.label;
@@ -787,8 +857,7 @@ class _NormenTabelleState extends ConsumerState<_NormenTabelle> {
               for (final n in sorted)
                 _NormMobileKachel(
                   norm: n,
-                  indexStatus:
-                      statusMap[n.id] ?? NormIndexStatus.unbekannt,
+                  indexStatus: statusMap[n.id] ?? NormIndexStatus.unbekannt,
                   onEdit: () => onEdit(n),
                   onDelete: () => onDelete(n),
                   onToggleFavorit: () => onToggleFavorit(n),
@@ -835,7 +904,9 @@ String formatAusgabeJahr(String? raw) {
   if (raw == null || raw.trim().isEmpty) return '—';
   final trimmed = raw.trim();
 
-  final matchWithMonth = RegExp(r'^(\d{4})[\-.:/](\d{1,2})$').firstMatch(trimmed);
+  final matchWithMonth = RegExp(
+    r'^(\d{4})[\-.:/](\d{1,2})$',
+  ).firstMatch(trimmed);
   if (matchWithMonth != null) {
     final year = matchWithMonth.group(1);
     final month = matchWithMonth.group(2)!.padLeft(2, '0');
@@ -848,7 +919,9 @@ String formatAusgabeJahr(String? raw) {
     return '$year:01';
   }
 
-  final matchMonthYear = RegExp(r'^(\d{1,2})[\-.:/](\d{4})$').firstMatch(trimmed);
+  final matchMonthYear = RegExp(
+    r'^(\d{1,2})[\-.:/](\d{4})$',
+  ).firstMatch(trimmed);
   if (matchMonthYear != null) {
     final month = matchMonthYear.group(1)!.padLeft(2, '0');
     final year = matchMonthYear.group(2);
@@ -883,7 +956,8 @@ class _ResizableNormenTabelle extends StatefulWidget {
   final void Function(NormenData) onToggleFavorit;
 
   @override
-  State<_ResizableNormenTabelle> createState() => _ResizableNormenTabelleState();
+  State<_ResizableNormenTabelle> createState() =>
+      _ResizableNormenTabelleState();
 }
 
 class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
@@ -899,17 +973,17 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
 
   // Spaltenbreiten (Standard an Inhalt/Text angepasst)
   final Map<int, double> _colWidths = {
-    0: 44.0,   // Fav
-    1: 170.0,  // Nummer
-    2: 100.0,  // Ausgabe
-    3: 460.0,  // Titel (dynamisch erweitert)
-    4: 150.0,  // Gewerk
-    5: 130.0,  // Kategorie
-    6: 215.0,  // Aktualität & Zeitraum (Von – Bis)
-    7: 115.0,  // Indexiert
-    8: 48.0,   // PDF
-    9: 44.0,   // Edit
-    10: 44.0,  // Delete
+    0: 44.0, // Fav
+    1: 170.0, // Nummer
+    2: 100.0, // Ausgabe
+    3: 460.0, // Titel (dynamisch erweitert)
+    4: 150.0, // Gewerk
+    5: 130.0, // Kategorie
+    6: 215.0, // Aktualität & Zeitraum (Von – Bis)
+    7: 115.0, // Indexiert
+    8: 48.0, // PDF
+    9: 44.0, // Edit
+    10: 44.0, // Delete
   };
 
   Widget _buildHeaderCell(int index, String label, {bool sortable = true}) {
@@ -924,12 +998,15 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
             child: InkWell(
               onTap: sortable
                   ? () => widget.onSort(
-                        index,
-                        isSorted ? !widget.sortAscending : true,
-                      )
+                      index,
+                      isSorted ? !widget.sortAscending : true,
+                    )
                   : null,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 12,
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -978,10 +1055,9 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                   child: Container(
                     width: 2,
                     height: 14,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outlineVariant
-                        .withValues(alpha: 0.6),
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.outlineVariant.withValues(alpha: 0.6),
                   ),
                 ),
               ),
@@ -1068,9 +1144,10 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                   decoration: BoxDecoration(
                                     border: Border(
                                       bottom: BorderSide(
-                                          color: theme.colorScheme.outlineVariant
-                                              .withValues(alpha: 0.4),
-                                          width: 0.5),
+                                        color: theme.colorScheme.outlineVariant
+                                            .withValues(alpha: 0.4),
+                                        width: 0.5,
+                                      ),
                                     ),
                                   ),
                                   child: Row(
@@ -1090,20 +1167,22 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                                 ? theme.colorScheme.tertiary
                                                 : null,
                                           ),
-                                          onPressed: () => widget.onToggleFavorit(n),
+                                          onPressed: () =>
+                                              widget.onToggleFavorit(n),
                                         ),
                                       ),
                                       SizedBox(
                                         width: _colWidths[1],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
+                                            horizontal: 8,
+                                          ),
                                           child: Text(
                                             n.nummer,
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w600,
                                               fontFeatures: [
-                                                FontFeature.tabularFigures()
+                                                FontFeature.tabularFigures(),
                                               ],
                                             ),
                                             overflow: TextOverflow.ellipsis,
@@ -1114,12 +1193,13 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[2],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
+                                            horizontal: 8,
+                                          ),
                                           child: Text(
                                             formatAusgabeJahr(n.ausgabe),
                                             style: const TextStyle(
                                               fontFeatures: [
-                                                FontFeature.tabularFigures()
+                                                FontFeature.tabularFigures(),
                                               ],
                                             ),
                                             overflow: TextOverflow.ellipsis,
@@ -1130,7 +1210,9 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[3],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 8),
+                                            horizontal: 8,
+                                            vertical: 8,
+                                          ),
                                           child: Text(
                                             n.titel ?? '—',
                                             maxLines: 2,
@@ -1142,10 +1224,13 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[4],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
+                                            horizontal: 8,
+                                          ),
                                           child: Text(
                                             n.gewerk ?? '—',
-                                            style: const TextStyle(fontSize: 12),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                            ),
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
@@ -1154,16 +1239,19 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[5],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
+                                            horizontal: 8,
+                                          ),
                                           child: _KategorieBadge(
-                                              kategorie: n.kategorie),
+                                            kategorie: n.kategorie,
+                                          ),
                                         ),
                                       ),
                                       SizedBox(
                                         width: _colWidths[6],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
+                                            horizontal: 8,
+                                          ),
                                           child: _AktualitaetsPill(norm: n),
                                         ),
                                       ),
@@ -1171,17 +1259,21 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[7],
                                         child: Padding(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 8),
+                                            horizontal: 8,
+                                          ),
                                           child: _IndexStatusZelle(
-                                              status: widget.statusMap[n.id] ??
-                                                  NormIndexStatus.unbekannt),
+                                            status:
+                                                widget.statusMap[n.id] ??
+                                                NormIndexStatus.unbekannt,
+                                          ),
                                         ),
                                       ),
                                       SizedBox(
                                         width: _colWidths[8],
                                         child: _PdfCell(
                                           norm: n,
-                                          status: widget.statusMap[n.id] ??
+                                          status:
+                                              widget.statusMap[n.id] ??
                                               NormIndexStatus.unbekannt,
                                         ),
                                       ),
@@ -1189,8 +1281,10 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[9],
                                         child: IconButton(
                                           tooltip: 'Bearbeiten',
-                                          icon: const Icon(Icons.edit_outlined,
-                                              size: 18),
+                                          icon: const Icon(
+                                            Icons.edit_outlined,
+                                            size: 18,
+                                          ),
                                           onPressed: () => widget.onEdit(n),
                                         ),
                                       ),
@@ -1198,8 +1292,10 @@ class _ResizableNormenTabelleState extends State<_ResizableNormenTabelle> {
                                         width: _colWidths[10],
                                         child: IconButton(
                                           tooltip: 'Löschen',
-                                          icon: const Icon(Icons.delete_outline,
-                                              size: 18),
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                            size: 18,
+                                          ),
                                           onPressed: () => widget.onDelete(n),
                                         ),
                                       ),
@@ -1247,8 +1343,9 @@ class _NormMobileKachel extends ConsumerWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
-            width: 0.8),
+          color: Theme.of(context).colorScheme.outlineVariant,
+          width: 0.8,
+        ),
       ),
       elevation: 0,
       child: InkWell(
@@ -1303,7 +1400,9 @@ class _NormMobileKachel extends ConsumerWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 12.5, color: AppTheme.slate700),
+                          fontSize: 12.5,
+                          color: AppTheme.slate700,
+                        ),
                       ),
                     ],
                     // Ausgabe + Aktualität + PDF-Dot
@@ -1311,9 +1410,13 @@ class _NormMobileKachel extends ConsumerWidget {
                     Row(
                       children: [
                         if ((norm.ausgabe ?? '').isNotEmpty) ...[
-                          Text(norm.ausgabe!,
-                              style: TextStyle(
-                                  fontSize: 11, color: AppTheme.slate500)),
+                          Text(
+                            norm.ausgabe!,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.slate500,
+                            ),
+                          ),
                           const SizedBox(width: 8),
                         ],
                         _AktualitaetsPill(norm: norm),
@@ -1322,8 +1425,11 @@ class _NormMobileKachel extends ConsumerWidget {
                           Stack(
                             clipBehavior: Clip.none,
                             children: [
-                              Icon(Icons.picture_as_pdf,
-                                  size: 16, color: AwTokens.red),
+                              Icon(
+                                Icons.picture_as_pdf,
+                                size: 16,
+                                color: AwTokens.red,
+                              ),
                               Positioned(
                                 right: -3,
                                 bottom: -3,
@@ -1339,8 +1445,7 @@ class _NormMobileKachel extends ConsumerWidget {
               ),
               // Löschen-Button
               IconButton(
-                icon:
-                    const Icon(Icons.delete_outline, size: 18),
+                icon: const Icon(Icons.delete_outline, size: 18),
                 tooltip: 'Löschen',
                 onPressed: onDelete,
                 visualDensity: VisualDensity.compact,
@@ -1377,11 +1482,14 @@ class _KategorieBadge extends StatelessWidget {
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration:
-          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
-      child: Text(kategorie!,
-          style: TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        kategorie!,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg),
+      ),
     );
   }
 }
@@ -1396,21 +1504,9 @@ class _AktualitaetsPill extends StatelessWidget {
     final info = NormGueltigkeitInfo.fromNorm(norm);
     final zeitraum = info.zeitraumLabel(status);
     final (color, label, icon) = switch (status) {
-      'aktuell' => (
-          const Color(0xFF16A34A),
-          'aktuell',
-          Icons.check_circle
-        ),
-      'veraltet' => (
-          const Color(0xFFD97706),
-          'historisch',
-          Icons.history
-        ),
-      'unbekannt' => (
-          const Color(0xFFEAB308),
-          'prüfen',
-          Icons.help
-        ),
+      'aktuell' => (const Color(0xFF16A34A), 'aktuell', Icons.check_circle),
+      'veraltet' => (const Color(0xFFD97706), 'historisch', Icons.history),
+      'unbekannt' => (const Color(0xFFEAB308), 'prüfen', Icons.help),
       _ => (AppTheme.slate400, 'ungeprüft', Icons.radio_button_unchecked),
     };
     final geprueft = norm.aktualitaetGeprueftAm;
@@ -1463,10 +1559,7 @@ class _AktualitaetsPill extends StatelessWidget {
                 '↳ ${info.ersetztDurch}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: AppTheme.slate500,
-                ),
+                style: TextStyle(fontSize: 10.5, color: AppTheme.slate500),
               ),
             ),
         ],
@@ -1491,25 +1584,21 @@ class _PdfCell extends StatelessWidget {
         IconButton(
           tooltip:
               '${norm.pdfDateiname ?? 'PDF öffnen'}\nIndexierung: ${status.label}',
-          icon: const Icon(Icons.picture_as_pdf,
-              size: 20, color: AwTokens.red),
+          icon: const Icon(Icons.picture_as_pdf, size: 20, color: AwTokens.red),
           onPressed: () async {
             var target = url.trim();
-            if (!target.startsWith(RegExp(r'https?://', caseSensitive: false))) {
+            if (!target.startsWith(
+              RegExp(r'https?://', caseSensitive: false),
+            )) {
               target = 'https://$target';
             }
             final uri = Uri.tryParse(target);
             if (uri != null) {
-              await launchUrl(uri,
-                  mode: LaunchMode.externalApplication);
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
             }
           },
         ),
-        Positioned(
-          right: 4,
-          bottom: 4,
-          child: _IndexStatusDot(status: status),
-        ),
+        Positioned(right: 4, bottom: 4, child: _IndexStatusDot(status: status)),
       ],
     );
   }
@@ -1524,24 +1613,37 @@ class _IndexStatusZelle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (color, icon, label) = switch (status) {
-      NormIndexStatus.indexed => (AwTokens.green, Icons.check_circle, 'Indexiert'),
-      NormIndexStatus.indexing => (AwTokens.blue, Icons.hourglass_top, 'Läuft …'),
+      NormIndexStatus.indexed => (
+        AwTokens.green,
+        Icons.check_circle,
+        'Indexiert',
+      ),
+      NormIndexStatus.indexing => (
+        AwTokens.blue,
+        Icons.hourglass_top,
+        'Läuft …',
+      ),
       NormIndexStatus.pending => (AwTokens.amber, Icons.schedule, 'Wartet'),
       NormIndexStatus.failed => (AwTokens.red, Icons.error_outline, 'Fehler'),
       NormIndexStatus.unbekannt => (
-          Theme.of(context).colorScheme.outline,
-          Icons.cloud_off_outlined,
-          '—',
-        ),
+        Theme.of(context).colorScheme.outline,
+        Icons.cloud_off_outlined,
+        '—',
+      ),
     };
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 6),
-        Text(label,
-            style: TextStyle(
-                fontSize: 12, fontWeight: FontWeight.w500, color: color)),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: color,
+          ),
+        ),
       ],
     );
   }
@@ -1559,9 +1661,9 @@ class _IndexStatusDot extends StatelessWidget {
       NormIndexStatus.pending => (AwTokens.amber, Icons.schedule),
       NormIndexStatus.failed => (AwTokens.red, Icons.error_outline),
       NormIndexStatus.unbekannt => (
-          Theme.of(context).colorScheme.outlineVariant,
-          Icons.cloud_off_outlined,
-        ),
+        Theme.of(context).colorScheme.outlineVariant,
+        Icons.cloud_off_outlined,
+      ),
     };
     return Container(
       width: 12,
@@ -1570,7 +1672,9 @@ class _IndexStatusDot extends StatelessWidget {
         color: color,
         shape: BoxShape.circle,
         border: Border.all(
-            color: Theme.of(context).colorScheme.surface, width: 1.5),
+          color: Theme.of(context).colorScheme.surface,
+          width: 1.5,
+        ),
       ),
       alignment: Alignment.center,
       child: Icon(icon, size: 8, color: Colors.white),
@@ -1616,10 +1720,7 @@ class _TopInlineNormenKiChatBarState
 
     try {
       final rag = ref.read(normRagServiceProvider);
-      final res = await rag.frage(
-        frage: q,
-        fastMode: false,
-      );
+      final res = await rag.frage(frage: q, fastMode: false);
       if (!mounted) return;
       final nummern = res.quellen
           .map((s) => s.nummer.trim())
@@ -1660,100 +1761,161 @@ class _TopInlineNormenKiChatBarState
         .map((s) => s.nummer.trim())
         .where((s) => s.isNotEmpty)
         .toSet();
+    // iPhone & schmale Fenster: Eingabefeld bekommt eine eigene Zeile in
+    // voller Breite, statt neben Label/Button/Chip auf 0 px zu schrumpfen.
+    final compact = MediaQuery.sizeOf(context).width < 760;
+
+    const titel = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.auto_awesome, size: 18, color: Color(0xFF5B21B6)),
+        SizedBox(width: 8),
+        Text(
+          'KI-Chat über alle Normen:',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF5B21B6),
+          ),
+        ),
+      ],
+    );
+
+    final eingabe = TextField(
+      controller: _ctrl,
+      onSubmitted: (_) => _ask(),
+      textInputAction: TextInputAction.send,
+      minLines: 1,
+      maxLines: compact ? 3 : 1,
+      decoration: InputDecoration(
+        hintText: compact
+            ? 'Frage an alle Normen stellen …'
+            : 'Frage an den gesamten Normen-Pool stellen (z. B. „Welche Normen gelten für Geländerhöhe & Feuerverzinkung?") …',
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 10,
+        ),
+        suffixIcon: _ctrl.text.isNotEmpty
+            ? IconButton(
+                icon: const Icon(Icons.clear, size: 16),
+                onPressed: () {
+                  _ctrl.clear();
+                  setState(() {});
+                },
+              )
+            : null,
+      ),
+      onChanged: (_) => setState(() {}),
+    );
+
+    final fragenButton = FilledButton.icon(
+      icon: _loading
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            )
+          : const Icon(Icons.send, size: 15),
+      label: Text(_loading ? 'Suche…' : 'KI fragen'),
+      onPressed: _loading ? null : _ask,
+    );
+
+    final filterChip = Tooltip(
+      message:
+          'Wenn aktiv, wird die Normen-Tabelle unten automatisch auf die von der KI gefundenen Normen gefiltert.',
+      child: FilterChip(
+        selected: _autoFilterTable,
+        visualDensity: VisualDensity.compact,
+        label: const Text('Tabelle filtern', style: TextStyle(fontSize: 11.5)),
+        onSelected: (v) {
+          setState(() => _autoFilterTable = v);
+          if (v && quellenNummern.isNotEmpty) {
+            ref
+                .read(normenFilterProvider.notifier)
+                .update(
+                  (f) => f.copyWith(kiTrefferNummernOverride: quellenNummern),
+                );
+          } else if (!v) {
+            ref
+                .read(normenFilterProvider.notifier)
+                .update((f) => f.copyWith(kiTrefferNummernOverride: null));
+          }
+        },
+      ),
+    );
 
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLowest,
-        border: Border(
-          bottom: BorderSide(color: scheme.outlineVariant),
-        ),
+        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       ),
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+      padding: EdgeInsets.fromLTRB(
+        compact ? 12 : 20,
+        10,
+        compact ? 12 : 20,
+        10,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.auto_awesome,
-                  size: 18, color: Color(0xFF5B21B6)),
-              const SizedBox(width: 8),
-              const Text(
-                'KI-Chat über alle Normen:',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF5B21B6),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _ctrl,
-                  onSubmitted: (_) => _ask(),
-                  decoration: InputDecoration(
-                    hintText:
-                        'Frage an den gesamten Normen-Pool stellen (z. B. „Welche Normen gelten für Geländerhöhe & Feuerverzinkung?") …',
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
-                    suffixIcon: _ctrl.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 16),
-                            onPressed: () {
-                              _ctrl.clear();
-                              setState(() {});
-                            },
-                          )
-                        : null,
+          if (compact) ...[
+            Row(
+              children: [
+                const Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: titel,
                   ),
-                  onChanged: (_) => setState(() {}),
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                icon: _loading
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.send, size: 15),
-                label: Text(_loading ? 'Suche…' : 'KI fragen'),
-                onPressed: _loading ? null : _ask,
-              ),
-              const SizedBox(width: 10),
-              Tooltip(
-                message:
-                    'Wenn aktiv, wird die Normen-Tabelle unten automatisch auf die von der KI gefundenen Normen gefiltert.',
-                child: FilterChip(
-                  selected: _autoFilterTable,
-                  label: const Text('Tabelle filtern',
-                      style: TextStyle(fontSize: 11.5)),
-                  onSelected: (v) {
-                    setState(() => _autoFilterTable = v);
-                    if (v && quellenNummern.isNotEmpty) {
-                      ref.read(normenFilterProvider.notifier).update(
-                            (f) => f.copyWith(
-                                kiTrefferNummernOverride: quellenNummern),
-                          );
-                    } else if (!v) {
-                      ref.read(normenFilterProvider.notifier).update(
-                            (f) =>
-                                f.copyWith(kiTrefferNummernOverride: null),
-                          );
-                    }
-                  },
+                const SizedBox(width: 8),
+                filterChip,
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(child: eingabe),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  tooltip: 'KI fragen',
+                  onPressed: _loading ? null : _ask,
+                  icon: _loading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.send, size: 18),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ] else
+            Row(
+              children: [
+                titel,
+                const SizedBox(width: 12),
+                Expanded(child: eingabe),
+                const SizedBox(width: 8),
+                fragenButton,
+                const SizedBox(width: 10),
+                filterChip,
+              ],
+            ),
           if (_error != null) ...[
             const SizedBox(height: 8),
-            Text(_error!,
-                style: const TextStyle(fontSize: 12, color: AwTokens.red)),
+            Text(
+              _error!,
+              style: const TextStyle(fontSize: 12, color: AwTokens.red),
+            ),
           ],
           if (_lastAnswer != null) ...[
             const SizedBox(height: 10),
@@ -1762,7 +1924,8 @@ class _TopInlineNormenKiChatBarState
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                    color: const Color(0xFF5B21B6).withValues(alpha: 0.25)),
+                  color: const Color(0xFF5B21B6).withValues(alpha: 0.25),
+                ),
               ),
               padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
               child: Column(
@@ -1770,8 +1933,11 @@ class _TopInlineNormenKiChatBarState
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.psychology_alt_outlined,
-                          size: 16, color: Color(0xFF5B21B6)),
+                      const Icon(
+                        Icons.psychology_alt_outlined,
+                        size: 16,
+                        color: Color(0xFF5B21B6),
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -1789,26 +1955,32 @@ class _TopInlineNormenKiChatBarState
                         TextButton.icon(
                           icon: const Icon(Icons.filter_list, size: 15),
                           label: Text(
-                            'Tabelle auf ${quellenNummern.length} Treffer filtern',
+                            compact
+                                ? '${quellenNummern.length} filtern'
+                                : 'Tabelle auf ${quellenNummern.length} Treffer filtern',
                             style: const TextStyle(fontSize: 11.5),
                           ),
                           onPressed: () => ref
                               .read(normenFilterProvider.notifier)
-                              .update((f) => f.copyWith(
-                                  kiTrefferNummernOverride: quellenNummern)),
+                              .update(
+                                (f) => f.copyWith(
+                                  kiTrefferNummernOverride: quellenNummern,
+                                ),
+                              ),
                         ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        tooltip:
-                            _answerExpanded ? 'Antwort einklappen' : 'Antwort ausklappen',
+                        tooltip: _answerExpanded
+                            ? 'Antwort einklappen'
+                            : 'Antwort ausklappen',
                         icon: Icon(
                           _answerExpanded
                               ? Icons.expand_less
                               : Icons.expand_more,
                           size: 18,
                         ),
-                        onPressed: () => setState(
-                            () => _answerExpanded = !_answerExpanded),
+                        onPressed: () =>
+                            setState(() => _answerExpanded = !_answerExpanded),
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
@@ -1819,9 +1991,11 @@ class _TopInlineNormenKiChatBarState
                             _lastAnswer = null;
                             _lastQuestion = null;
                           });
-                          ref.read(normenFilterProvider.notifier).update(
-                                (f) => f.copyWith(
-                                    kiTrefferNummernOverride: null),
+                          ref
+                              .read(normenFilterProvider.notifier)
+                              .update(
+                                (f) =>
+                                    f.copyWith(kiTrefferNummernOverride: null),
                               );
                         },
                       ),
@@ -1834,8 +2008,7 @@ class _TopInlineNormenKiChatBarState
                       child: SingleChildScrollView(
                         child: SelectableText(
                           _lastAnswer!.antwort,
-                          style:
-                              const TextStyle(fontSize: 13, height: 1.45),
+                          style: const TextStyle(fontSize: 13, height: 1.45),
                         ),
                       ),
                     ),
@@ -1851,18 +2024,22 @@ class _TopInlineNormenKiChatBarState
                               borderRadius: BorderRadius.circular(6),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 4),
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFFF1F5F9),
                                   borderRadius: BorderRadius.circular(6),
-                                  border:
-                                      Border.all(color: AppTheme.slate200),
+                                  border: Border.all(color: AppTheme.slate200),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.picture_as_pdf,
-                                        size: 13, color: AwTokens.red),
+                                    const Icon(
+                                      Icons.picture_as_pdf,
+                                      size: 13,
+                                      color: AwTokens.red,
+                                    ),
                                     const SizedBox(width: 4),
                                     Text(
                                       '${q.nummer}${q.page > 0 ? " · S. ${q.page}" : ""}',
@@ -1903,7 +2080,8 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
   bool _cancelRequested = false;
   int _batchDone = 0;
   int _batchTotal = 0;
-  String _filterStatus = 'alle'; // 'alle' | 'ungeprueft' | 'aktuell' | 'veraltet'
+  String _filterStatus =
+      'alle'; // 'alle' | 'ungeprueft' | 'aktuell' | 'veraltet'
   String _searchQuery = '';
   final Set<int> _singleCheckingIds = {};
   String? _statusMsg;
@@ -1965,14 +2143,10 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
     setState(() => _singleCheckingIds.add(norm.id));
     try {
       final service = ref.read(normenAktualitaetKiServiceProvider);
-      final ergebnisse = await service.pruefeBatch(
-        [norm],
-        kompletterPool: kompletterPool,
-      );
-      await service.speichereErgebnisse(
-        ergebnisse,
-        {norm.id: norm},
-      );
+      final ergebnisse = await service.pruefeBatch([
+        norm,
+      ], kompletterPool: kompletterPool);
+      await service.speichereErgebnisse(ergebnisse, {norm.id: norm});
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2014,7 +2188,9 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                         Text(
                           'Alle Normen (auch historische/ersetzte) bleiben aktiv im Pool, erhalten aber ihren exakten Gültigkeitszeitraum und ihre Nachfolgenorm.',
                           style: TextStyle(
-                              fontSize: 12, color: AppTheme.slate500),
+                            fontSize: 12,
+                            color: AppTheme.slate500,
+                          ),
                         ),
                       ],
                     ),
@@ -2024,7 +2200,7 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                     onPressed: _batchRunning
                         ? null
                         : () =>
-                            Navigator.of(context, rootNavigator: true).pop(),
+                              Navigator.of(context, rootNavigator: true).pop(),
                   ),
                 ],
               ),
@@ -2032,15 +2208,16 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
             const Divider(height: 1),
             Expanded(
               child: async.when(
-                loading: () =>
-                    const Center(child: CircularProgressIndicator()),
+                loading: () => const Center(child: CircularProgressIndicator()),
                 error: (e, _) => Center(child: Text('Fehler: $e')),
                 data: (items) {
                   final aktive = items.where((n) => n.aktiv).toList();
                   final ungepruefte = aktive
-                      .where((n) =>
-                          n.aktualitaetStatus == null ||
-                          n.aktualitaetStatus == 'unbekannt')
+                      .where(
+                        (n) =>
+                            n.aktualitaetStatus == null ||
+                            n.aktualitaetStatus == 'unbekannt',
+                      )
                       .toList();
                   final aktuelleCount = aktive
                       .where((n) => n.aktualitaetStatus == 'aktuell')
@@ -2089,69 +2266,80 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 FilledButton.icon(
-                                  icon: const Icon(Icons.auto_awesome,
-                                      size: 16),
+                                  icon: const Icon(
+                                    Icons.auto_awesome,
+                                    size: 16,
+                                  ),
                                   label: Text(
                                     'Ungeprüfte KI-prüfen (${ungepruefte.length})',
                                   ),
                                   onPressed:
                                       _batchRunning || ungepruefte.isEmpty
-                                          ? null
-                                          : () => _startKiBatchCheck(
-                                                zuPruefen: ungepruefte,
-                                                kompletterPool: aktive,
-                                              ),
+                                      ? null
+                                      : () => _startKiBatchCheck(
+                                          zuPruefen: ungepruefte,
+                                          kompletterPool: aktive,
+                                        ),
                                 ),
                                 OutlinedButton.icon(
                                   icon: const Icon(
-                                      Icons.playlist_add_check,
-                                      size: 18),
+                                    Icons.playlist_add_check,
+                                    size: 18,
+                                  ),
                                   label: Text(
                                     'Gesamten Pool KI-prüfen (${aktive.length})',
                                   ),
                                   onPressed: _batchRunning || aktive.isEmpty
                                       ? null
                                       : () => _startKiBatchCheck(
-                                            zuPruefen: aktive,
-                                            kompletterPool: aktive,
-                                          ),
+                                          zuPruefen: aktive,
+                                          kompletterPool: aktive,
+                                        ),
                                 ),
                                 if (_batchRunning)
                                   TextButton.icon(
-                                    icon: const Icon(Icons.stop_circle,
-                                        color: AwTokens.red, size: 18),
-                                    label: const Text('Stopp',
-                                        style:
-                                            TextStyle(color: AwTokens.red)),
-                                    onPressed: () => setState(
-                                        () => _cancelRequested = true),
+                                    icon: const Icon(
+                                      Icons.stop_circle,
+                                      color: AwTokens.red,
+                                      size: 18,
+                                    ),
+                                    label: const Text(
+                                      'Stopp',
+                                      style: TextStyle(color: AwTokens.red),
+                                    ),
+                                    onPressed: () =>
+                                        setState(() => _cancelRequested = true),
                                   ),
                                 const SizedBox(width: 8),
                                 ChoiceChip(
                                   label: Text('Alle (${aktive.length})'),
                                   selected: _filterStatus == 'alle',
-                                  onSelected: (_) => setState(
-                                      () => _filterStatus = 'alle'),
+                                  onSelected: (_) =>
+                                      setState(() => _filterStatus = 'alle'),
                                 ),
                                 ChoiceChip(
                                   label: Text(
-                                      'Ungeprüft (${ungepruefte.length})'),
+                                    'Ungeprüft (${ungepruefte.length})',
+                                  ),
                                   selected: _filterStatus == 'ungeprueft',
                                   onSelected: (_) => setState(
-                                      () => _filterStatus = 'ungeprueft'),
+                                    () => _filterStatus = 'ungeprueft',
+                                  ),
                                 ),
                                 ChoiceChip(
                                   label: Text('Aktuell ($aktuelleCount)'),
                                   selected: _filterStatus == 'aktuell',
-                                  onSelected: (_) => setState(
-                                      () => _filterStatus = 'aktuell'),
+                                  onSelected: (_) =>
+                                      setState(() => _filterStatus = 'aktuell'),
                                 ),
                                 ChoiceChip(
                                   label: Text(
-                                      'Historisch im Pool ($historischeCount)'),
+                                    'Historisch im Pool ($historischeCount)',
+                                  ),
                                   selected: _filterStatus == 'veraltet',
                                   onSelected: (_) => setState(
-                                      () => _filterStatus = 'veraltet'),
+                                    () => _filterStatus = 'veraltet',
+                                  ),
                                 ),
                               ],
                             ),
@@ -2174,7 +2362,8 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                                     width: 14,
                                     height: 14,
                                     child: CircularProgressIndicator(
-                                        strokeWidth: 2),
+                                      strokeWidth: 2,
+                                    ),
                                   ),
                                   const SizedBox(width: 10),
                                   Expanded(
@@ -2182,8 +2371,9 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                                       'KI ermittelt Gültigkeitszeiträume (Von – Bis) & Nachfolgenormen: '
                                       '$_batchDone / $_batchTotal …',
                                       style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -2217,7 +2407,8 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                               )
                             : ListView.separated(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 12),
+                                  horizontal: 12,
+                                ),
                                 itemCount: filtered.length,
                                 separatorBuilder: (_, _) =>
                                     const Divider(height: 1),
@@ -2225,10 +2416,8 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                                   final n = filtered[i];
                                   return _AktualitaetsRow(
                                     norm: n,
-                                    checking:
-                                        _singleCheckingIds.contains(n.id),
-                                    onKiCheck: () =>
-                                        _pruefeEinzeln(n, aktive),
+                                    checking: _singleCheckingIds.contains(n.id),
+                                    onKiCheck: () => _pruefeEinzeln(n, aktive),
                                   );
                                 },
                               ),
@@ -2248,7 +2437,7 @@ class _AktualitaetsDialogState extends ConsumerState<_AktualitaetsDialog> {
                     onPressed: _batchRunning
                         ? null
                         : () =>
-                            Navigator.of(context, rootNavigator: true).pop(),
+                              Navigator.of(context, rootNavigator: true).pop(),
                     child: const Text('Schließen'),
                   ),
                 ],
@@ -2285,16 +2474,21 @@ class _AktualitaetsRow extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Text(norm.nummer,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontFamily: 'monospace')),
+                    Text(
+                      norm.nummer,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
                     if (norm.ausgabe != null &&
                         norm.ausgabe!.trim().isNotEmpty) ...[
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 1),
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.slate100,
                           borderRadius: BorderRadius.circular(4),
@@ -2302,7 +2496,9 @@ class _AktualitaetsRow extends ConsumerWidget {
                         child: Text(
                           'Ausgabe ${norm.ausgabe!}',
                           style: TextStyle(
-                              fontSize: 11, color: AppTheme.slate700),
+                            fontSize: 11,
+                            color: AppTheme.slate700,
+                          ),
                         ),
                       ),
                     ],
@@ -2311,10 +2507,12 @@ class _AktualitaetsRow extends ConsumerWidget {
                 if (norm.titel != null && norm.titel!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(norm.titel!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12)),
+                    child: Text(
+                      norm.titel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 const SizedBox(height: 5),
                 Row(
@@ -2329,7 +2527,9 @@ class _AktualitaetsRow extends ConsumerWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 11, color: AppTheme.slate500),
+                            fontSize: 11,
+                            color: AppTheme.slate500,
+                          ),
                         ),
                       ),
                     ],
@@ -2355,8 +2555,7 @@ class _AktualitaetsRow extends ConsumerWidget {
             tooltip:
                 'Gültigkeitszeitraum (Von – Bis) & Nachfolgenorm bearbeiten',
             icon: const Icon(Icons.date_range_outlined, size: 20),
-            onPressed: () =>
-                _editGueltigkeit(context, ref, norm, info),
+            onPressed: () => _editGueltigkeit(context, ref, norm, info),
           ),
           IconButton(
             tooltip: 'Im DIN-Katalog suchen',
@@ -2365,18 +2564,25 @@ class _AktualitaetsRow extends ConsumerWidget {
           ),
           IconButton(
             tooltip: 'Als aktuell gültig markieren',
-            icon: const Icon(Icons.check_circle,
-                size: 22, color: Color(0xFF16A34A)),
+            icon: const Icon(
+              Icons.check_circle,
+              size: 22,
+              color: Color(0xFF16A34A),
+            ),
             onPressed: () => ref
                 .read(normenRepositoryProvider)
                 .setAktualitaet(norm.id, status: 'aktuell'),
           ),
           IconButton(
             tooltip: 'Als historisch / ersetzt markieren (bleibt im Pool)',
-            icon: const Icon(Icons.history,
-                size: 22, color: Color(0xFFD97706)),
-            onPressed: () =>
-                _editGueltigkeit(context, ref, norm, info, preselectStatus: 'veraltet'),
+            icon: const Icon(Icons.history, size: 22, color: Color(0xFFD97706)),
+            onPressed: () => _editGueltigkeit(
+              context,
+              ref,
+              norm,
+              info,
+              preselectStatus: 'veraltet',
+            ),
           ),
         ],
       ),
@@ -2385,7 +2591,9 @@ class _AktualitaetsRow extends ConsumerWidget {
 
   Future<void> _recherchieren(NormenData norm) async {
     final q = Uri.encodeQueryComponent(norm.nummer);
-    final url = Uri.parse('https://www.din.de/de/meta/suche/62730!search?query=$q');
+    final url = Uri.parse(
+      'https://www.din.de/de/meta/suche/62730!search?query=$q',
+    );
     await launchUrl(url, mode: LaunchMode.externalApplication);
   }
 
@@ -2397,13 +2605,13 @@ class _AktualitaetsRow extends ConsumerWidget {
     String? preselectStatus,
   }) async {
     var status = preselectStatus ?? n.aktualitaetStatus ?? 'aktuell';
-    final vonCtrl =
-        TextEditingController(text: info.gueltigVon ?? n.ausgabe ?? '');
+    final vonCtrl = TextEditingController(
+      text: info.gueltigVon ?? n.ausgabe ?? '',
+    );
     final bisCtrl = TextEditingController(
       text: info.gueltigBis ?? (status == 'aktuell' ? 'heute' : ''),
     );
-    final ersetztCtrl =
-        TextEditingController(text: info.ersetztDurch ?? '');
+    final ersetztCtrl = TextEditingController(text: info.ersetztDurch ?? '');
     final notizCtrl = TextEditingController(text: n.aktualitaetNotiz ?? '');
     final quelleCtrl = TextEditingController(text: n.aktualitaetQuelle ?? '');
 
@@ -2432,9 +2640,7 @@ class _AktualitaetsRow extends ConsumerWidget {
                       label: Text('Historisch (im Pool)'),
                     ),
                   ],
-                  selected: {
-                    status == 'veraltet' ? 'veraltet' : 'aktuell',
-                  },
+                  selected: {status == 'veraltet' ? 'veraltet' : 'aktuell'},
                   onSelectionChanged: (s) {
                     setDialogState(() {
                       status = s.first;
@@ -2525,9 +2731,11 @@ class _AktualitaetsRow extends ConsumerWidget {
           aktualitaetStatus: Value(status),
           aktualitaetGeprueftAm: Value(DateTime.now()),
           aktualitaetNotiz: Value(
-              notizCtrl.text.trim().isEmpty ? null : notizCtrl.text.trim()),
+            notizCtrl.text.trim().isEmpty ? null : notizCtrl.text.trim(),
+          ),
           aktualitaetQuelle: Value(
-              quelleCtrl.text.trim().isEmpty ? null : quelleCtrl.text.trim()),
+            quelleCtrl.text.trim().isEmpty ? null : quelleCtrl.text.trim(),
+          ),
           extras: Value(mergedExtras),
           aktiv: const Value(true),
           updatedAt: Value(DateTime.now()),
@@ -2549,24 +2757,25 @@ class _NormForm extends ConsumerStatefulWidget {
 class _NormFormState extends ConsumerState<_NormForm> {
   final _formKey = GlobalKey<FormState>();
   late final _nr = TextEditingController(text: widget.norm?.nummer ?? '');
-  late final _titel =
-      TextEditingController(text: widget.norm?.titel ?? '');
-  late final _ausgabe =
-      TextEditingController(text: widget.norm?.ausgabe ?? '');
-  late final _herausgeber =
-      TextEditingController(text: widget.norm?.herausgeber ?? '');
-  late final _zusammenfassung =
-      TextEditingController(text: widget.norm?.zusammenfassung ?? '');
-  late final _zitat =
-      TextEditingController(text: widget.norm?.zitat ?? '');
-  late final _beschreibung =
-      TextEditingController(text: widget.norm?.beschreibung ?? '');
-  late final _gewerk =
-      TextEditingController(text: widget.norm?.gewerk ?? '');
-  late final _aktQuelle =
-      TextEditingController(text: widget.norm?.aktualitaetQuelle ?? '');
-  late final _aktNotiz =
-      TextEditingController(text: widget.norm?.aktualitaetNotiz ?? '');
+  late final _titel = TextEditingController(text: widget.norm?.titel ?? '');
+  late final _ausgabe = TextEditingController(text: widget.norm?.ausgabe ?? '');
+  late final _herausgeber = TextEditingController(
+    text: widget.norm?.herausgeber ?? '',
+  );
+  late final _zusammenfassung = TextEditingController(
+    text: widget.norm?.zusammenfassung ?? '',
+  );
+  late final _zitat = TextEditingController(text: widget.norm?.zitat ?? '');
+  late final _beschreibung = TextEditingController(
+    text: widget.norm?.beschreibung ?? '',
+  );
+  late final _gewerk = TextEditingController(text: widget.norm?.gewerk ?? '');
+  late final _aktQuelle = TextEditingController(
+    text: widget.norm?.aktualitaetQuelle ?? '',
+  );
+  late final _aktNotiz = TextEditingController(
+    text: widget.norm?.aktualitaetNotiz ?? '',
+  );
   late final _gueltigVonCtrl = TextEditingController(
     text: widget.norm != null
         ? (NormGueltigkeitInfo.fromNorm(widget.norm!).gueltigVon ?? '')
@@ -2632,10 +2841,19 @@ class _NormFormState extends ConsumerState<_NormForm> {
   @override
   void dispose() {
     for (final c in [
-      _nr, _titel, _ausgabe, _herausgeber,
-      _zusammenfassung, _zitat, _beschreibung, _gewerk,
-      _aktQuelle, _aktNotiz,
-      _gueltigVonCtrl, _gueltigBisCtrl, _ersetztDurchCtrl,
+      _nr,
+      _titel,
+      _ausgabe,
+      _herausgeber,
+      _zusammenfassung,
+      _zitat,
+      _beschreibung,
+      _gewerk,
+      _aktQuelle,
+      _aktNotiz,
+      _gueltigVonCtrl,
+      _gueltigBisCtrl,
+      _ersetztDurchCtrl,
     ]) {
       c.dispose();
     }
@@ -2659,9 +2877,11 @@ class _NormFormState extends ConsumerState<_NormForm> {
     final auth = ref.read(authServiceProvider);
     if (!storage.enabled || auth.currentUser == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text(
-                'Cloud nicht verfügbar. Bitte zuerst anmelden.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cloud nicht verfügbar. Bitte zuerst anmelden.'),
+          ),
+        );
       }
       return;
     }
@@ -2686,8 +2906,9 @@ class _NormFormState extends ConsumerState<_NormForm> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Fehler beim Upload: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Fehler beim Upload: $e')));
       }
     } finally {
       if (mounted) setState(() => _uploading = false);
@@ -2747,10 +2968,8 @@ class _NormFormState extends ConsumerState<_NormForm> {
         _aktStatus = r.status;
         _aktGeprueftAm = DateTime.now();
         if (r.gueltigVon.isNotEmpty) _gueltigVonCtrl.text = r.gueltigVon;
-        _gueltigBisCtrl.text =
-            r.status == 'aktuell' ? 'heute' : r.gueltigBis;
-        _ersetztDurchCtrl.text =
-            r.status == 'aktuell' ? '' : r.ersetztDurch;
+        _gueltigBisCtrl.text = r.status == 'aktuell' ? 'heute' : r.gueltigBis;
+        _ersetztDurchCtrl.text = r.status == 'aktuell' ? '' : r.ersetztDurch;
         if (r.notiz.isNotEmpty) _aktNotiz.text = r.notiz;
       });
     } catch (e) {
@@ -2811,20 +3030,23 @@ class _NormFormState extends ConsumerState<_NormForm> {
       if (_pdfStorageUrl != null && _pdfStorageUrl!.isNotEmpty) {
         try {
           final db = ref.read(appDatabaseProvider);
-          final norm = await (db.select(db.normen)
-                ..where((t) => t.id.equals(id)))
-              .getSingleOrNull();
+          final norm = await (db.select(
+            db.normen,
+          )..where((t) => t.id.equals(id))).getSingleOrNull();
           if (norm != null) {
             await ref.read(normRagServiceProvider).markiereZurIndexierung(norm);
           }
-        } catch (_) {/* Indexierung ist optional, blockiert den Save nicht */}
+        } catch (_) {
+          /* Indexierung ist optional, blockiert den Save nicht */
+        }
       }
       if (mounted) Navigator.of(context, rootNavigator: true).pop(true);
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Fehler: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Fehler: $e')));
       }
     }
   }
@@ -2838,7 +3060,9 @@ class _NormFormState extends ConsumerState<_NormForm> {
     final n = _nr.text.trim();
     if (n.isEmpty) return;
     final q = Uri.encodeQueryComponent(n);
-    final url = Uri.parse('https://www.din.de/de/meta/suche/62730!search?query=$q');
+    final url = Uri.parse(
+      'https://www.din.de/de/meta/suche/62730!search?query=$q',
+    );
     await launchUrl(url, mode: LaunchMode.externalApplication);
     setState(() => _aktGeprueftAm = DateTime.now());
   }
@@ -2846,20 +3070,21 @@ class _NormFormState extends ConsumerState<_NormForm> {
   @override
   Widget build(BuildContext context) {
     return StandardFormDialog(
-      title: _isEdit ? 'Norm / Richtlinie bearbeiten' : 'Neue Norm / Richtlinie',
+      title: _isEdit
+          ? 'Norm / Richtlinie bearbeiten'
+          : 'Neue Norm / Richtlinie',
       saving: _saving,
       maxHeight: 780,
       onCancel: () => Navigator.of(context, rootNavigator: true).pop(false),
       onSave: _save,
       onDelete: _isEdit
           ? () async {
-              await ref
-                  .read(normenRepositoryProvider)
-                  .delete(widget.norm!.id);
+              await ref.read(normenRepositoryProvider).delete(widget.norm!.id);
             }
           : null,
-      deleteConfirmText:
-          _isEdit ? '«${widget.norm!.nummer}» wird gelöscht.' : null,
+      deleteConfirmText: _isEdit
+          ? '«${widget.norm!.nummer}» wird gelöscht.'
+          : null,
       body: Form(
         key: _formKey,
         child: SingleChildScrollView(
@@ -2895,8 +3120,7 @@ class _NormFormState extends ConsumerState<_NormForm> {
                       for (final v in normKategorien)
                         DropdownMenuItem(value: v, child: Text(v)),
                     ],
-                    onChanged: (v) =>
-                        setState(() => _kategorie = v ?? 'Norm'),
+                    onChanged: (v) => setState(() => _kategorie = v ?? 'Norm'),
                   ),
                 ),
                 right: LabeledField(
@@ -2914,8 +3138,10 @@ class _NormFormState extends ConsumerState<_NormForm> {
               ),
               const SizedBox(height: 12),
               Row2(
-                left: LabeledField('Herausgeber',
-                    TextFormField(controller: _herausgeber)),
+                left: LabeledField(
+                  'Herausgeber',
+                  TextFormField(controller: _herausgeber),
+                ),
                 right: LabeledField(
                   'Relevanz',
                   DropdownButtonFormField<String>(
@@ -2923,11 +3149,17 @@ class _NormFormState extends ConsumerState<_NormForm> {
                     isDense: true,
                     items: const [
                       DropdownMenuItem(
-                          value: 'gutachten', child: Text('Gutachten')),
+                        value: 'gutachten',
+                        child: Text('Gutachten'),
+                      ),
                       DropdownMenuItem(
-                          value: 'referenz', child: Text('Referenz')),
+                        value: 'referenz',
+                        child: Text('Referenz'),
+                      ),
                       DropdownMenuItem(
-                          value: 'beweis', child: Text('Beweismittel')),
+                        value: 'beweis',
+                        child: Text('Beweismittel'),
+                      ),
                     ],
                     onChanged: (v) =>
                         setState(() => _relevanz = v ?? 'referenz'),
@@ -2938,23 +3170,24 @@ class _NormFormState extends ConsumerState<_NormForm> {
               LabeledField(
                 'Zusammenfassung / Kernaussage',
                 TextFormField(
-                    controller: _zusammenfassung,
-                    minLines: 2,
-                    maxLines: 4),
+                  controller: _zusammenfassung,
+                  minLines: 2,
+                  maxLines: 4,
+                ),
               ),
               const SizedBox(height: 12),
               LabeledField(
                 'Zitat / Text-Auszug',
-                TextFormField(
-                    controller: _zitat, minLines: 2, maxLines: 6),
+                TextFormField(controller: _zitat, minLines: 2, maxLines: 6),
               ),
               const SizedBox(height: 12),
               LabeledField(
                 'Beschreibung / Notiz',
                 TextFormField(
-                    controller: _beschreibung,
-                    minLines: 2,
-                    maxLines: 5),
+                  controller: _beschreibung,
+                  minLines: 2,
+                  maxLines: 5,
+                ),
               ),
               const SizedBox(height: 12),
               LabeledField(
@@ -2962,7 +3195,8 @@ class _NormFormState extends ConsumerState<_NormForm> {
                 TextFormField(
                   controller: _gewerk,
                   decoration: const InputDecoration(
-                    hintText: 'z. B. Fenster/Türen, Abdichtung, Schallschutz/Akustik',
+                    hintText:
+                        'z. B. Fenster/Türen, Abdichtung, Schallschutz/Akustik',
                   ),
                 ),
               ),
@@ -3011,30 +3245,36 @@ class _NormFormState extends ConsumerState<_NormForm> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text(
-                          'KI-Zusammenfassung in das Feld „Zusammenfassung" übernommen.'),
+                        'KI-Zusammenfassung in das Feld „Zusammenfassung" übernommen.',
+                      ),
                     ),
                   );
                 },
               ),
               const SizedBox(height: 16),
-              Row(children: [
-                Switch(
+              Row(
+                children: [
+                  Switch(
                     value: _aktiv,
-                    onChanged: (v) => setState(() => _aktiv = v)),
-                const SizedBox(width: 6),
-                const Text('Im Normen-Pool aktiv'),
-                const SizedBox(width: 20),
-                Switch(
+                    onChanged: (v) => setState(() => _aktiv = v),
+                  ),
+                  const SizedBox(width: 6),
+                  const Text('Im Normen-Pool aktiv'),
+                  const SizedBox(width: 20),
+                  Switch(
                     value: _favorit,
-                    onChanged: (v) => setState(() => _favorit = v)),
-                const SizedBox(width: 6),
-                const Text('Favorit'),
-                const Spacer(),
-                if (!_aktiv)
-                  Text('→ erscheint in Tabelle der ausgeblendeten Normen',
-                      style: TextStyle(
-                          fontSize: 12, color: AppTheme.slate500)),
-              ]),
+                    onChanged: (v) => setState(() => _favorit = v),
+                  ),
+                  const SizedBox(width: 6),
+                  const Text('Favorit'),
+                  const Spacer(),
+                  if (!_aktiv)
+                    Text(
+                      '→ erscheint in Tabelle der ausgeblendeten Normen',
+                      style: TextStyle(fontSize: 12, color: AppTheme.slate500),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -3077,8 +3317,10 @@ class _AktualitaetsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Aktualitäts-Status & Gültigkeitszeitraum (Von – Bis)',
-            style: Theme.of(context).textTheme.titleSmall),
+        Text(
+          'Aktualitäts-Status & Gültigkeitszeitraum (Von – Bis)',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
@@ -3126,18 +3368,17 @@ class _AktualitaetsSection extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (geprueftAm != null)
-          Text('Zuletzt geprüft: ${fmt.format(geprueftAm!)}',
-              style: TextStyle(
-                  fontSize: 12, color: AppTheme.slate500)),
+          Text(
+            'Zuletzt geprüft: ${fmt.format(geprueftAm!)}',
+            style: TextStyle(fontSize: 12, color: AppTheme.slate500),
+          ),
         const SizedBox(height: 12),
         Row2(
           left: LabeledField(
             'Gültig von (JJJJ-MM)',
             TextFormField(
               controller: gueltigVonCtrl,
-              decoration: const InputDecoration(
-                hintText: 'z. B. 2009-09',
-              ),
+              decoration: const InputDecoration(hintText: 'z. B. 2009-09'),
             ),
           ),
           right: LabeledField(
@@ -3162,16 +3403,19 @@ class _AktualitaetsSection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         LabeledField(
-            'Quelle / URL',
-            TextFormField(
-                controller: quelleCtrl,
-                decoration: const InputDecoration(
-                    hintText: 'https://www.beuth.de/…'))),
+          'Quelle / URL',
+          TextFormField(
+            controller: quelleCtrl,
+            decoration: const InputDecoration(
+              hintText: 'https://www.beuth.de/…',
+            ),
+          ),
+        ),
         const SizedBox(height: 10),
         LabeledField(
-            'Notiz zur Aktualität / Historie',
-            TextFormField(
-                controller: notizCtrl, minLines: 1, maxLines: 3)),
+          'Notiz zur Aktualität / Historie',
+          TextFormField(controller: notizCtrl, minLines: 1, maxLines: 3),
+        ),
       ],
     );
   }
@@ -3196,10 +3440,13 @@ class _StatusButton extends StatelessWidget {
     return OutlinedButton.icon(
       onPressed: onPressed,
       icon: Icon(icon, size: 16, color: active ? Colors.white : color),
-      label: Text(label,
-          style: TextStyle(
-              color: active ? Colors.white : color,
-              fontWeight: FontWeight.w700)),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: active ? Colors.white : color,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
       style: OutlinedButton.styleFrom(
         backgroundColor: active ? color : Colors.white,
         side: BorderSide(color: color),
@@ -3239,8 +3486,7 @@ class _PdfSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('PDF / Dokument',
-            style: Theme.of(context).textTheme.titleSmall),
+        Text('PDF / Dokument', style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 10),
         if (hasPdf)
           Container(
@@ -3252,22 +3498,27 @@ class _PdfSection extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const Icon(Icons.picture_as_pdf,
-                    color: AwTokens.red, size: 28),
+                const Icon(Icons.picture_as_pdf, color: AwTokens.red, size: 28),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(dateiname ?? 'PDF',
-                          style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600)),
+                      Text(
+                        dateiname ?? 'PDF',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       if (groesse != null)
-                        Text(_fmtSize(groesse),
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: AppTheme.slate500)),
+                        Text(
+                          _fmtSize(groesse),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.slate500,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -3276,13 +3527,17 @@ class _PdfSection extends StatelessWidget {
                   icon: const Icon(Icons.open_in_new, size: 18),
                   onPressed: () async {
                     var target = storageUrl!.trim();
-                    if (!target.startsWith(RegExp(r'https?://', caseSensitive: false))) {
+                    if (!target.startsWith(
+                      RegExp(r'https?://', caseSensitive: false),
+                    )) {
                       target = 'https://$target';
                     }
                     final uri = Uri.tryParse(target);
                     if (uri != null) {
-                      await launchUrl(uri,
-                          mode: LaunchMode.externalApplication);
+                      await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
+                      );
                     }
                   },
                 ),
@@ -3300,7 +3555,8 @@ class _PdfSection extends StatelessWidget {
                 ? const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2))
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.upload_file, size: 18),
             label: Text(uploading ? 'Lade hoch…' : 'PDF hochladen'),
             onPressed: uploading ? null : onPick,
@@ -3389,21 +3645,22 @@ class _KiSectionState extends ConsumerState<_KiSection> {
       children: [
         Row(
           children: [
-            Text('KI-Assistent',
-                style: Theme.of(context).textTheme.titleSmall),
+            Text('KI-Assistent', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(width: 8),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
                 color: const Color(0xFFEDE9FE),
                 borderRadius: BorderRadius.circular(6),
               ),
-              child: const Text('Vertex AI · RAG',
-                  style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF5B21B6))),
+              child: const Text(
+                'Vertex AI · RAG',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF5B21B6),
+                ),
+              ),
             ),
           ],
         ),
@@ -3417,11 +3674,10 @@ class _KiSectionState extends ConsumerState<_KiSection> {
                   ? const SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : const Icon(Icons.auto_fix_high, size: 18),
-              label: Text(_zfLoading
-                  ? 'Analysiere…'
-                  : 'KI-Zusammenfassung'),
+              label: Text(_zfLoading ? 'Analysiere…' : 'KI-Zusammenfassung'),
               onPressed: _hasPdf && !_zfLoading
                   ? _generiereZusammenfassung
                   : null,
@@ -3435,13 +3691,17 @@ class _KiSectionState extends ConsumerState<_KiSection> {
         ),
         if (disabledHint != null) ...[
           const SizedBox(height: 6),
-          Text(disabledHint,
-              style: TextStyle(fontSize: 11, color: AppTheme.slate500)),
+          Text(
+            disabledHint,
+            style: TextStyle(fontSize: 11, color: AppTheme.slate500),
+          ),
         ],
         if (_zfError != null) ...[
           const SizedBox(height: 10),
-          Text(_zfError!,
-              style: const TextStyle(fontSize: 12, color: AwTokens.red)),
+          Text(
+            _zfError!,
+            style: const TextStyle(fontSize: 12, color: AwTokens.red),
+          ),
         ],
         if (_zusammenfassung != null) ...[
           const SizedBox(height: 12),
@@ -3458,20 +3718,28 @@ class _KiSectionState extends ConsumerState<_KiSection> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.auto_fix_high,
-                        size: 14, color: Color(0xFF5B21B6)),
+                    const Icon(
+                      Icons.auto_fix_high,
+                      size: 14,
+                      color: Color(0xFF5B21B6),
+                    ),
                     const SizedBox(width: 6),
-                    Text('KI-Zusammenfassung',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.slate500)),
+                    Text(
+                      'KI-Zusammenfassung',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.slate500,
+                      ),
+                    ),
                     const Spacer(),
                     if (widget.onAdoptZusammenfassung != null)
                       TextButton.icon(
                         icon: const Icon(Icons.download_done, size: 15),
-                        label: const Text('In Zusammenfassung übernehmen',
-                            style: TextStyle(fontSize: 11.5)),
+                        label: const Text(
+                          'In Zusammenfassung übernehmen',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
                         onPressed: () =>
                             widget.onAdoptZusammenfassung!(_zusammenfassung!),
                       ),
@@ -3493,11 +3761,7 @@ class _KiSectionState extends ConsumerState<_KiSection> {
 
 /// KI-Chat-Dialog für eine einzelne Norm (echte Vertex-AI-RAG-Anbindung).
 class _KiChatDialog extends ConsumerStatefulWidget {
-  const _KiChatDialog({
-    required this.nummer,
-    required this.titel,
-    this.pdfUrl,
-  });
+  const _KiChatDialog({required this.nummer, required this.titel, this.pdfUrl});
   final String nummer;
   final String titel;
   final String? pdfUrl;
@@ -3510,11 +3774,7 @@ class _KiChatMessage {
   final String role; // 'user' | 'assistant'
   final String text;
   final List<NormChatQuelle> quellen;
-  const _KiChatMessage(
-    this.role,
-    this.text, {
-    this.quellen = const [],
-  });
+  const _KiChatMessage(this.role, this.text, {this.quellen = const []});
 }
 
 class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
@@ -3526,13 +3786,15 @@ class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
   @override
   void initState() {
     super.initState();
-    _messages.add(_KiChatMessage(
-      'assistant',
-      'Hallo — ich bin dein KI-Assistent für '
-          '„${widget.nummer}${widget.titel.isNotEmpty ? " — ${widget.titel}" : ""}".\n'
-          'Stelle mir eine Frage zu diesem Dokument — ich durchsuche den hinterlegten '
-          'Volltext und zitiere dir die genauen Abschnitte und Seiten.',
-    ));
+    _messages.add(
+      _KiChatMessage(
+        'assistant',
+        'Hallo — ich bin dein KI-Assistent für '
+            '„${widget.nummer}${widget.titel.isNotEmpty ? " — ${widget.titel}" : ""}".\n'
+            'Stelle mir eine Frage zu diesem Dokument — ich durchsuche den hinterlegten '
+            'Volltext und zitiere dir die genauen Abschnitte und Seiten.',
+      ),
+    );
   }
 
   @override
@@ -3575,22 +3837,23 @@ class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
       );
       if (!mounted) return;
       setState(() {
-        _messages.add(_KiChatMessage(
-          'assistant',
-          res.antwort.trim().isNotEmpty
-              ? res.antwort.trim()
-              : 'Keine passende Textstelle gefunden.',
-          quellen: res.quellen,
-        ));
+        _messages.add(
+          _KiChatMessage(
+            'assistant',
+            res.antwort.trim().isNotEmpty
+                ? res.antwort.trim()
+                : 'Keine passende Textstelle gefunden.',
+            quellen: res.quellen,
+          ),
+        );
         _sending = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _messages.add(_KiChatMessage(
-          'assistant',
-          'Fehler bei der KI-Abfrage: $e',
-        ));
+        _messages.add(
+          _KiChatMessage('assistant', 'Fehler bei der KI-Abfrage: $e'),
+        );
         _sending = false;
       });
     }
@@ -3638,24 +3901,27 @@ class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('KI-Frage zu ${widget.nummer}',
-                            style:
-                                Theme.of(context).textTheme.titleMedium),
+                        Text(
+                          'KI-Frage zu ${widget.nummer}',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                         if (widget.titel.isNotEmpty)
-                          Text(widget.titel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.slate500)),
+                          Text(
+                            widget.titel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.slate500,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 20),
-                    onPressed: () => Navigator.of(context,
-                            rootNavigator: true)
-                        .pop(),
+                    onPressed: () =>
+                        Navigator.of(context, rootNavigator: true).pop(),
                   ),
                 ],
               ),
@@ -3680,8 +3946,10 @@ class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           SizedBox(width: 10),
-                          Text('Durchsuche Norm-PDF…',
-                              style: TextStyle(fontSize: 12.5)),
+                          Text(
+                            'Durchsuche Norm-PDF…',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
                         ],
                       ),
                     );
@@ -3694,8 +3962,7 @@ class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
                       children: [
                         SelectableText(
                           m.text,
-                          style: const TextStyle(
-                              fontSize: 13, height: 1.45),
+                          style: const TextStyle(fontSize: 13, height: 1.45),
                         ),
                         if (m.quellen.isNotEmpty) ...[
                           const SizedBox(height: 10),
@@ -3709,18 +3976,24 @@ class _KiChatDialogState extends ConsumerState<_KiChatDialog> {
                                   borderRadius: BorderRadius.circular(6),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: const Color(0xFFF1F5F9),
                                       borderRadius: BorderRadius.circular(6),
                                       border: Border.all(
-                                          color: AppTheme.slate200),
+                                        color: AppTheme.slate200,
+                                      ),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(Icons.picture_as_pdf,
-                                            size: 13, color: AwTokens.red),
+                                        const Icon(
+                                          Icons.picture_as_pdf,
+                                          size: 13,
+                                          color: AwTokens.red,
+                                        ),
                                         const SizedBox(width: 4),
                                         Text(
                                           '${q.nummer}${q.page > 0 ? " · S. ${q.page}" : ""}',
@@ -3782,17 +4055,16 @@ class _ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final isUser = role == 'user';
     return Row(
-      mainAxisAlignment:
-          isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+      mainAxisAlignment: isUser
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
       children: [
         Flexible(
           child: Container(
             constraints: const BoxConstraints(maxWidth: 520),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isUser
-                  ? const Color(0xFFEDE9FE)
-                  : Colors.white,
+              color: isUser ? const Color(0xFFEDE9FE) : Colors.white,
               border: Border.all(color: AppTheme.slate200),
               borderRadius: BorderRadius.circular(10),
             ),
@@ -3868,10 +4140,10 @@ class _IndexFortschrittWidgetState
       final (chipColor, chipIcon) = f.istFertig
           ? (AwTokens.green, Icons.check_circle_outline)
           : f.laeuft
-              ? (AwTokens.blue, Icons.cloud_sync_outlined)
-              : f.failed > 0
-                  ? (AwTokens.red, Icons.error_outline)
-                  : (AwTokens.mute, Icons.cloud_off_outlined);
+          ? (AwTokens.blue, Icons.cloud_sync_outlined)
+          : f.failed > 0
+          ? (AwTokens.red, Icons.error_outline)
+          : (AwTokens.mute, Icons.cloud_off_outlined);
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         child: Align(
@@ -3880,8 +4152,7 @@ class _IndexFortschrittWidgetState
             borderRadius: BorderRadius.circular(20),
             onTap: _toggle,
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
                 border: Border.all(color: chipColor.withValues(alpha: 0.4)),
                 borderRadius: BorderRadius.circular(20),
@@ -3895,9 +4166,10 @@ class _IndexFortschrittWidgetState
                     'KI-Index: ${f.indexed}/${f.gesamt}'
                     '${f.failed > 0 ? '  ·  ${f.failed} ✕' : ''}',
                     style: TextStyle(
-                        fontSize: 11.5,
-                        color: chipColor,
-                        fontWeight: FontWeight.w600),
+                      fontSize: 11.5,
+                      color: chipColor,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(width: 4),
                   Icon(Icons.expand_more, size: 14, color: chipColor),
@@ -3936,13 +4208,19 @@ class _IndexFortschrittWidgetState
                     Text(
                       'KI-Indexierung: ${f.indexed} / ${f.gesamt} Normen',
                       style: const TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 13),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     if (f.chunks > 0)
-                      Text('· ${f.chunks} Textstellen',
-                          style: TextStyle(
-                              color: scheme.onSurfaceVariant, fontSize: 12)),
+                      Text(
+                        '· ${f.chunks} Textstellen',
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -3953,7 +4231,8 @@ class _IndexFortschrittWidgetState
                     minHeight: 6,
                     backgroundColor: scheme.surfaceContainerHighest,
                     valueColor: AlwaysStoppedAnimation(
-                        f.istFertig ? AwTokens.green : AwTokens.orange),
+                      f.istFertig ? AwTokens.green : AwTokens.orange,
+                    ),
                   ),
                 ),
                 if (f.laeuft || f.failed > 0 || f.unbekannt > 0)
@@ -3964,29 +4243,33 @@ class _IndexFortschrittWidgetState
                       children: [
                         if (f.indexing > 0)
                           _StatusZahl(
-                              icon: Icons.hourglass_top,
-                              color: AwTokens.blue,
-                              label: '${f.indexing} läuft'),
+                            icon: Icons.hourglass_top,
+                            color: AwTokens.blue,
+                            label: '${f.indexing} läuft',
+                          ),
                         if (f.pending > 0)
                           _StatusZahl(
-                              icon: Icons.schedule,
-                              color: AwTokens.amber,
-                              label: '${f.pending} wartet'),
+                            icon: Icons.schedule,
+                            color: AwTokens.amber,
+                            label: '${f.pending} wartet',
+                          ),
                         if (f.failed > 0)
                           Builder(
                             builder: (ctx) => InkWell(
                               onTap: () => _zeigeFehlerDialog(ctx, ref),
                               child: _StatusZahl(
-                                  icon: Icons.error_outline,
-                                  color: AwTokens.red,
-                                  label: '${f.failed} fehlgeschlagen ›'),
+                                icon: Icons.error_outline,
+                                color: AwTokens.red,
+                                label: '${f.failed} fehlgeschlagen ›',
+                              ),
                             ),
                           ),
                         if (f.unbekannt > 0)
                           _StatusZahl(
-                              icon: Icons.cloud_off_outlined,
-                              color: AwTokens.mute,
-                              label: '${f.unbekannt} nicht angemeldet'),
+                            icon: Icons.cloud_off_outlined,
+                            color: AwTokens.mute,
+                            label: '${f.unbekannt} nicht angemeldet',
+                          ),
                       ],
                     ),
                   ),
@@ -4021,11 +4304,14 @@ class _StatusZahl extends StatelessWidget {
       children: [
         Icon(icon, size: 12, color: color),
         const SizedBox(width: 4),
-        Text(label,
-            style: TextStyle(
-                fontSize: 11.5,
-                color: color,
-                fontWeight: FontWeight.w500)),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            color: color,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ],
     );
   }
@@ -4067,11 +4353,17 @@ class _NormenKiChatDialogTabsState extends State<_NormenKiChatDialogTabs>
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(
-                  20, isMobile ? MediaQuery.paddingOf(context).top + 8 : 14, 8, 0),
+                20,
+                isMobile ? MediaQuery.paddingOf(context).top + 8 : 14,
+                8,
+                0,
+              ),
               child: Row(
                 children: [
-                  Text('Normen-Chat',
-                      style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                    'Normen-Chat',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   const Spacer(),
                   IconButton(
                     icon: const Icon(Icons.close),
@@ -4085,10 +4377,14 @@ class _NormenKiChatDialogTabsState extends State<_NormenKiChatDialogTabs>
             TabBar(
               controller: _tabs,
               tabs: const [
-                Tab(icon: Icon(Icons.auto_awesome, size: 18), text: 'RAG (neu)'),
                 Tab(
-                    icon: Icon(Icons.chat_bubble_outline, size: 18),
-                    text: 'Klassisch'),
+                  icon: Icon(Icons.auto_awesome, size: 18),
+                  text: 'RAG (neu)',
+                ),
+                Tab(
+                  icon: Icon(Icons.chat_bubble_outline, size: 18),
+                  text: 'Klassisch',
+                ),
               ],
             ),
             const Divider(height: 1),
@@ -4129,8 +4425,9 @@ Future<void> _zeigeFehlerDialog(BuildContext context, WidgetRef ref) async {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                        'Fehlgeschlagene Indexierungen (${liste.length})',
-                        style: Theme.of(dialogCtx).textTheme.titleMedium),
+                      'Fehlgeschlagene Indexierungen (${liste.length})',
+                      style: Theme.of(dialogCtx).textTheme.titleMedium,
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close),
@@ -4150,13 +4447,18 @@ Future<void> _zeigeFehlerDialog(BuildContext context, WidgetRef ref) async {
                         final e = liste[i];
                         return ListTile(
                           dense: true,
-                          title: Text(e.nummer.isEmpty
-                              ? 'Norm #${e.normId ?? '?'}'
-                              : e.nummer),
-                          subtitle: Text(e.error,
-                              style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontFamily: 'monospace')),
+                          title: Text(
+                            e.nummer.isEmpty
+                                ? 'Norm #${e.normId ?? '?'}'
+                                : e.nummer,
+                          ),
+                          subtitle: Text(
+                            e.error,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
                         );
                       },
                     ),
