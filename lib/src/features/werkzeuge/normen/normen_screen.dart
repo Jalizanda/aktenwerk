@@ -46,6 +46,13 @@ class NormenScreen extends ConsumerWidget {
     final async = ref.watch(normenListProvider);
     final filter = ref.watch(normenFilterProvider);
     final isMobile = MediaQuery.sizeOf(context).width < 650;
+    final normIdsMitPdf = (async.valueOrNull ?? const <NormenData>[])
+        .where(
+          (n) =>
+              n.pdfStorageUrl != null && n.pdfStorageUrl!.trim().isNotEmpty,
+        )
+        .map((n) => n.id)
+        .toList();
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -53,20 +60,37 @@ class NormenScreen extends ConsumerWidget {
         ModuleHeader(
           icon: Icons.menu_book_outlined,
           title: standalonePortal ? 'Aktenwerk · Normen-Bibliothek' : 'Normen',
-          subtitle:
-              'Normen-, Richtlinien- & Gesetze-Pool · Suche, KI-Chat & Gültigkeitshistorie (Von – Bis)',
+          subtitle: isMobile
+              ? null
+              : 'Normen-, Richtlinien- & Gesetze-Pool · Suche, KI-Chat & Gültigkeitshistorie (Von – Bis)',
           actions: isMobile
               ? [
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.fact_check_outlined, size: 18),
+                    icon: const Icon(Icons.fact_check_outlined, size: 16),
                     label: const Text('KI-Aktualität'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                    ),
                     onPressed: () => _openAktualitaetsDialog(context, ref),
                   ),
                   FilledButton.icon(
-                    icon: const Icon(Icons.add),
+                    icon: const Icon(Icons.add, size: 16),
                     label: const Text('Neu'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                    ),
                     onPressed: () => _show(context, ref),
                   ),
+                  if (normIdsMitPdf.isNotEmpty)
+                    _IndexStatusIconButton(normIdsMitPdf: normIdsMitPdf),
                   PopupMenuButton<_MehrAktion>(
                     icon: const Icon(Icons.more_vert),
                     tooltip: 'Weitere Aktionen',
@@ -172,100 +196,280 @@ class NormenScreen extends ConsumerWidget {
           onSearchChanged: (v) => ref
               .read(normenFilterProvider.notifier)
               .update((f) => f.copyWith(query: v)),
-          filters: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Checkbox(
-                  value: filter.nurFavoriten,
-                  onChanged: (v) => ref
-                      .read(normenFilterProvider.notifier)
-                      .update((f) => f.copyWith(nurFavoriten: v ?? false)),
-                ),
-                const Text('Nur Favoriten'),
-              ],
-            ),
-            Consumer(
-              builder: (_, ref, _) {
-                final gewerkeAsync = ref.watch(normenGewerkeProvider);
-                final gewerke = gewerkeAsync.valueOrNull ?? const <String>[];
-                if (gewerke.isEmpty) return const SizedBox.shrink();
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String?>(
-                      isExpanded: true,
-                      value: filter.gewerk,
-                      hint: const Text('Alle Gewerke'),
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('Alle Gewerke'),
-                        ),
-                        for (final g in gewerke)
-                          DropdownMenuItem<String?>(value: g, child: Text(g)),
-                      ],
-                      onChanged: (v) => ref
-                          .read(normenFilterProvider.notifier)
-                          .update((f) => f.copyWith(gewerkOverride: v)),
+          filters: isMobile
+              ? [
+                  // Kompakte, nebeneinander angeordnete Filter-Leiste für iPhone
+                  SizedBox(
+                    width: double.infinity,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => ref
+                                .read(normenFilterProvider.notifier)
+                                .update(
+                                  (f) => f.copyWith(
+                                    nurFavoriten: !filter.nurFavoriten,
+                                  ),
+                                ),
+                            child: Container(
+                              height: 30,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: filter.nurFavoriten
+                                    ? AwTokens.orange.withValues(alpha: 0.12)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: filter.nurFavoriten
+                                      ? AwTokens.orange
+                                      : AppTheme.slate200,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    filter.nurFavoriten
+                                        ? Icons.star
+                                        : Icons.star_outline,
+                                    size: 14,
+                                    color: filter.nurFavoriten
+                                        ? AwTokens.orange
+                                        : AppTheme.slate500,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Fav',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: filter.nurFavoriten
+                                          ? AwTokens.orange
+                                          : AppTheme.slate700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Consumer(
+                            builder: (_, ref, _) {
+                              final gewerkeAsync = ref.watch(
+                                normenGewerkeProvider,
+                              );
+                              final gewerke =
+                                  gewerkeAsync.valueOrNull ?? const <String>[];
+                              if (gewerke.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding: const EdgeInsets.only(left: 6),
+                                child: _MobileCompactDropdown(
+                                  value: filter.gewerk,
+                                  items: [
+                                    const DropdownMenuItem<String?>(
+                                      value: null,
+                                      child: Text(
+                                        'Gewerke',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    for (final g in gewerke)
+                                      DropdownMenuItem<String?>(
+                                        value: g,
+                                        child: Text(
+                                          g,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                  onChanged: (v) => ref
+                                      .read(normenFilterProvider.notifier)
+                                      .update(
+                                        (f) => f.copyWith(gewerkOverride: v),
+                                      ),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 6),
+                          _MobileCompactDropdown(
+                            value: filter.kategorie,
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text(
+                                  'Kategorie',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              for (final k in normKategorien)
+                                DropdownMenuItem<String?>(
+                                  value: k,
+                                  child: Text(
+                                    k,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) => ref
+                                .read(normenFilterProvider.notifier)
+                                .update(
+                                  (f) => f.copyWith(kategorieOverride: v),
+                                ),
+                          ),
+                          const SizedBox(width: 6),
+                          _MobileCompactDropdown(
+                            value: filter.aktualitaetStatus,
+                            items: const [
+                              DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text(
+                                  'Status: Alle',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              DropdownMenuItem<String?>(
+                                value: 'aktuell',
+                                child: Text(
+                                  'Aktuell',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              DropdownMenuItem<String?>(
+                                value: 'veraltet',
+                                child: Text(
+                                  'Historisch',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              DropdownMenuItem<String?>(
+                                value: '_unbekannt_oder_leer',
+                                child: Text(
+                                  'Ungeprüft',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                            onChanged: (v) => ref
+                                .read(normenFilterProvider.notifier)
+                                .update(
+                                  (f) =>
+                                      f.copyWith(aktualitaetStatusOverride: v),
+                                ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 240),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  isExpanded: true,
-                  value: filter.kategorie,
-                  hint: const Text('Alle Kategorien'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('Alle Kategorien'),
+                ]
+              : [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Checkbox(
+                        value: filter.nurFavoriten,
+                        onChanged: (v) => ref
+                            .read(normenFilterProvider.notifier)
+                            .update(
+                              (f) => f.copyWith(nurFavoriten: v ?? false),
+                            ),
+                      ),
+                      const Text('Nur Favoriten'),
+                    ],
+                  ),
+                  Consumer(
+                    builder: (_, ref, _) {
+                      final gewerkeAsync = ref.watch(normenGewerkeProvider);
+                      final gewerke =
+                          gewerkeAsync.valueOrNull ?? const <String>[];
+                      if (gewerke.isEmpty) return const SizedBox.shrink();
+                      return ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 240),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String?>(
+                            isExpanded: true,
+                            value: filter.gewerk,
+                            hint: const Text('Alle Gewerke'),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text('Alle Gewerke'),
+                              ),
+                              for (final g in gewerke)
+                                DropdownMenuItem<String?>(
+                                  value: g,
+                                  child: Text(g),
+                                ),
+                            ],
+                            onChanged: (v) => ref
+                                .read(normenFilterProvider.notifier)
+                                .update((f) => f.copyWith(gewerkOverride: v)),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String?>(
+                        isExpanded: true,
+                        value: filter.kategorie,
+                        hint: const Text('Alle Kategorien'),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Alle Kategorien'),
+                          ),
+                          for (final k in normKategorien)
+                            DropdownMenuItem<String?>(value: k, child: Text(k)),
+                        ],
+                        onChanged: (v) => ref
+                            .read(normenFilterProvider.notifier)
+                            .update((f) => f.copyWith(kategorieOverride: v)),
+                      ),
                     ),
-                    for (final k in normKategorien)
-                      DropdownMenuItem<String?>(value: k, child: Text(k)),
-                  ],
-                  onChanged: (v) => ref
-                      .read(normenFilterProvider.notifier)
-                      .update((f) => f.copyWith(kategorieOverride: v)),
-                ),
-              ),
-            ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 240),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  isExpanded: true,
-                  value: filter.aktualitaetStatus,
-                  hint: const Text('Jeder Gültigkeits-Status'),
-                  items: const [
-                    DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('Alle (Aktuell & Historisch)'),
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String?>(
+                        isExpanded: true,
+                        value: filter.aktualitaetStatus,
+                        hint: const Text('Jeder Gültigkeits-Status'),
+                        items: const [
+                          DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Alle (Aktuell & Historisch)'),
+                          ),
+                          DropdownMenuItem<String?>(
+                            value: 'aktuell',
+                            child: Text('Nur aktuell gültige'),
+                          ),
+                          DropdownMenuItem<String?>(
+                            value: 'veraltet',
+                            child: Text('Historisch / ersetzt (im Pool)'),
+                          ),
+                          DropdownMenuItem<String?>(
+                            value: '_unbekannt_oder_leer',
+                            child: Text('Noch nicht geprüft'),
+                          ),
+                        ],
+                        onChanged: (v) => ref
+                            .read(normenFilterProvider.notifier)
+                            .update(
+                              (f) => f.copyWith(aktualitaetStatusOverride: v),
+                            ),
+                      ),
                     ),
-                    DropdownMenuItem<String?>(
-                      value: 'aktuell',
-                      child: Text('Nur aktuell gültige'),
-                    ),
-                    DropdownMenuItem<String?>(
-                      value: 'veraltet',
-                      child: Text('Historisch / ersetzt (im Pool)'),
-                    ),
-                    DropdownMenuItem<String?>(
-                      value: '_unbekannt_oder_leer',
-                      child: Text('Noch nicht geprüft'),
-                    ),
-                  ],
-                  onChanged: (v) => ref
-                      .read(normenFilterProvider.notifier)
-                      .update((f) => f.copyWith(aktualitaetStatusOverride: v)),
-                ),
-              ),
-            ),
-          ],
+                  ),
+                ],
         ),
         const Divider(height: 1),
         // Direkt oben integrierter KI-Chat über den gesamten Normen-Pool
@@ -306,19 +510,8 @@ class NormenScreen extends ConsumerWidget {
               ],
             ),
           ),
-        async.maybeWhen(
-          data: (items) => _IndexFortschrittWidget(
-            normIdsMitPdf: items
-                .where(
-                  (n) =>
-                      n.pdfStorageUrl != null &&
-                      n.pdfStorageUrl!.trim().isNotEmpty,
-                )
-                .map((n) => n.id)
-                .toList(),
-          ),
-          orElse: () => const SizedBox.shrink(),
-        ),
+        if (!isMobile && normIdsMitPdf.isNotEmpty)
+          _IndexFortschrittWidget(normIdsMitPdf: normIdsMitPdf),
         Expanded(
           child: async.when(
             loading: () => const Center(child: CircularProgressIndicator()),
@@ -333,7 +526,7 @@ class NormenScreen extends ConsumerWidget {
               final aktive = items.where((n) => n.aktiv).toList();
               final inaktive = items.where((n) => !n.aktiv).toList();
               return SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: EdgeInsets.symmetric(vertical: isMobile ? 4 : 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -839,21 +1032,22 @@ class _NormenTabelleState extends ConsumerState<_NormenTabelle> {
       return Opacity(
         opacity: dimmed ? 0.72 : 1.0,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: dimmed ? AppTheme.slate500 : AppTheme.slate900,
+              if (dimmed)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.slate500,
+                    ),
                   ),
                 ),
-              ),
               for (final n in sorted)
                 _NormMobileKachel(
                   norm: n,
@@ -1765,17 +1959,21 @@ class _TopInlineNormenKiChatBarState
     // voller Breite, statt neben Label/Button/Chip auf 0 px zu schrumpfen.
     final compact = MediaQuery.sizeOf(context).width < 760;
 
-    const titel = Row(
+    final titel = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.auto_awesome, size: 18, color: Color(0xFF5B21B6)),
-        SizedBox(width: 8),
+        Icon(
+          Icons.auto_awesome,
+          size: compact ? 15 : 18,
+          color: const Color(0xFF5B21B6),
+        ),
+        SizedBox(width: compact ? 5 : 8),
         Text(
           'KI-Chat über alle Normen:',
           style: TextStyle(
-            fontSize: 13,
+            fontSize: compact ? 12 : 13,
             fontWeight: FontWeight.w700,
-            color: Color(0xFF5B21B6),
+            color: const Color(0xFF5B21B6),
           ),
         ),
       ],
@@ -1787,17 +1985,19 @@ class _TopInlineNormenKiChatBarState
       textInputAction: TextInputAction.send,
       minLines: 1,
       maxLines: compact ? 3 : 1,
+      style: TextStyle(fontSize: compact ? 13 : 14),
       decoration: InputDecoration(
         hintText: compact
             ? 'Frage an alle Normen stellen …'
             : 'Frage an den gesamten Normen-Pool stellen (z. B. „Welche Normen gelten für Geländerhöhe & Feuerverzinkung?") …',
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: compact ? 10 : 12,
+          vertical: compact ? 7 : 10,
         ),
         suffixIcon: _ctrl.text.isNotEmpty
             ? IconButton(
+                visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.clear, size: 16),
                 onPressed: () {
                   _ctrl.clear();
@@ -1824,28 +2024,75 @@ class _TopInlineNormenKiChatBarState
       onPressed: _loading ? null : _ask,
     );
 
+    void toggleAutoFilter(bool v) {
+      setState(() => _autoFilterTable = v);
+      if (v && quellenNummern.isNotEmpty) {
+        ref
+            .read(normenFilterProvider.notifier)
+            .update(
+              (f) => f.copyWith(kiTrefferNummernOverride: quellenNummern),
+            );
+      } else if (!v) {
+        ref
+            .read(normenFilterProvider.notifier)
+            .update((f) => f.copyWith(kiTrefferNummernOverride: null));
+      }
+    }
+
     final filterChip = Tooltip(
       message:
           'Wenn aktiv, wird die Normen-Tabelle unten automatisch auf die von der KI gefundenen Normen gefiltert.',
-      child: FilterChip(
-        selected: _autoFilterTable,
-        visualDensity: VisualDensity.compact,
-        label: const Text('Tabelle filtern', style: TextStyle(fontSize: 11.5)),
-        onSelected: (v) {
-          setState(() => _autoFilterTable = v);
-          if (v && quellenNummern.isNotEmpty) {
-            ref
-                .read(normenFilterProvider.notifier)
-                .update(
-                  (f) => f.copyWith(kiTrefferNummernOverride: quellenNummern),
-                );
-          } else if (!v) {
-            ref
-                .read(normenFilterProvider.notifier)
-                .update((f) => f.copyWith(kiTrefferNummernOverride: null));
-          }
-        },
-      ),
+      child: compact
+          ? InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => toggleAutoFilter(!_autoFilterTable),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _autoFilterTable
+                      ? const Color(0xFFEDE9FE)
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _autoFilterTable
+                        ? const Color(0xFF5B21B6).withValues(alpha: 0.45)
+                        : AppTheme.slate200,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_autoFilterTable) ...[
+                      const Icon(
+                        Icons.check,
+                        size: 13,
+                        color: Color(0xFF5B21B6),
+                      ),
+                      const SizedBox(width: 3),
+                    ],
+                    Text(
+                      'Tabelle filtern',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _autoFilterTable
+                            ? const Color(0xFF5B21B6)
+                            : AppTheme.slate700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : FilterChip(
+              selected: _autoFilterTable,
+              visualDensity: VisualDensity.compact,
+              label: const Text(
+                'Tabelle filtern',
+                style: TextStyle(fontSize: 11.5),
+              ),
+              onSelected: toggleAutoFilter,
+            ),
     );
 
     return Container(
@@ -1855,9 +2102,9 @@ class _TopInlineNormenKiChatBarState
       ),
       padding: EdgeInsets.fromLTRB(
         compact ? 12 : 20,
-        10,
+        compact ? 6 : 10,
         compact ? 12 : 20,
-        10,
+        compact ? 6 : 10,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1865,36 +2112,42 @@ class _TopInlineNormenKiChatBarState
           if (compact) ...[
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
                     child: titel,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 filterChip,
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 5),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(child: eingabe),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 IconButton.filled(
                   tooltip: 'KI fragen',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
                   onPressed: _loading ? null : _ask,
                   icon: _loading
                       ? const SizedBox(
-                          width: 16,
-                          height: 16,
+                          width: 15,
+                          height: 15,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
                             color: Colors.white,
                           ),
                         )
-                      : const Icon(Icons.send, size: 18),
+                      : const Icon(Icons.send, size: 16),
                 ),
               ],
             ),
@@ -4070,6 +4323,268 @@ class _ChatBubble extends StatelessWidget {
             ),
             child: child,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Kompaktes Dropdown-Pill für die mobile Filter-Leiste.
+class _MobileCompactDropdown extends StatelessWidget {
+  const _MobileCompactDropdown({
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
+
+  final String? value;
+  final List<DropdownMenuItem<String?>> items;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = value != null;
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.only(left: 8, right: 4),
+      decoration: BoxDecoration(
+        color: active
+            ? AwTokens.orange.withValues(alpha: 0.1)
+            : Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: active ? AwTokens.orange : AppTheme.slate200,
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String?>(
+          value: value,
+          isDense: true,
+          iconSize: 16,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: active ? AwTokens.orange : AppTheme.slate700,
+          ),
+          items: items,
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
+
+/// Dynamisches Status-Symbol für die KI-Indexierung auf schmalen Bildschirmen.
+/// Ein Klick öffnet ein Popup mit dem vollständigen Fortschrittsbalken.
+class _IndexStatusIconButton extends ConsumerWidget {
+  const _IndexStatusIconButton({required this.normIdsMitPdf});
+  final List<int> normIdsMitPdf;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (normIdsMitPdf.isEmpty) return const SizedBox.shrink();
+    final snap = ref.watch(normPdfsSnapshotProvider).valueOrNull;
+    if (snap == null) return const SizedBox.shrink();
+
+    final f = berechneNormIndexFortschritt(snap, normIdsMitPdf);
+    final (color, icon) = f.istFertig
+        ? (AwTokens.green, Icons.cloud_done_outlined)
+        : f.laeuft
+        ? (AwTokens.blue, Icons.cloud_sync_outlined)
+        : f.failed > 0
+        ? (AwTokens.red, Icons.error_outline)
+        : (AwTokens.mute, Icons.cloud_off_outlined);
+
+    return Tooltip(
+      message: 'KI-Indexierung: ${f.indexed}/${f.gesamt}',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => showDialog<void>(
+          context: context,
+          useRootNavigator: true,
+          builder: (_) =>
+              _IndexStatusPopupDialog(normIdsMitPdf: normIdsMitPdf),
+        ),
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.10),
+            shape: BoxShape.circle,
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+          ),
+          alignment: Alignment.center,
+          child: f.laeuft
+              ? Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: CircularProgressIndicator(
+                        value: f.fortschritt > 0 ? f.fortschritt : null,
+                        strokeWidth: 2,
+                        color: color,
+                        backgroundColor: color.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    Icon(icon, size: 14, color: color),
+                  ],
+                )
+              : Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(icon, size: 18, color: color),
+                    if (f.failed > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: AwTokens.red,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Popup mit dem vollständigen KI-Indexierungs-Fortschrittsbalken.
+class _IndexStatusPopupDialog extends ConsumerWidget {
+  const _IndexStatusPopupDialog({required this.normIdsMitPdf});
+  final List<int> normIdsMitPdf;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final snap = ref.watch(normPdfsSnapshotProvider).valueOrNull;
+    final scheme = Theme.of(context).colorScheme;
+    final f = snap == null
+        ? const NormIndexFortschritt(
+            gesamt: 0,
+            indexed: 0,
+            indexing: 0,
+            pending: 0,
+            failed: 0,
+            unbekannt: 0,
+            chunks: 0,
+          )
+        : berechneNormIndexFortschritt(snap, normIdsMitPdf);
+
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+      title: Row(
+        children: [
+          Icon(
+            f.istFertig
+                ? Icons.check_circle
+                : (f.laeuft ? Icons.cloud_sync : Icons.cloud_off_outlined),
+            size: 20,
+            color: f.istFertig
+                ? AwTokens.green
+                : (f.laeuft ? AwTokens.blue : AwTokens.mute),
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('KI-Indexierung', style: TextStyle(fontSize: 16)),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 18),
+            onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${f.indexed} / ${f.gesamt} Normen',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
+                ),
+                if (f.chunks > 0)
+                  Text(
+                    '· ${f.chunks} Textstellen',
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 12.5,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: f.fortschritt,
+                minHeight: 8,
+                backgroundColor: scheme.surfaceContainerHighest,
+                valueColor: AlwaysStoppedAnimation(
+                  f.istFertig ? AwTokens.green : AwTokens.orange,
+                ),
+              ),
+            ),
+            if (f.laeuft || f.failed > 0 || f.unbekannt > 0) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  if (f.indexing > 0)
+                    _StatusZahl(
+                      icon: Icons.hourglass_top,
+                      color: AwTokens.blue,
+                      label: '${f.indexing} läuft',
+                    ),
+                  if (f.pending > 0)
+                    _StatusZahl(
+                      icon: Icons.schedule,
+                      color: AwTokens.amber,
+                      label: '${f.pending} wartet',
+                    ),
+                  if (f.failed > 0)
+                    InkWell(
+                      onTap: () => _zeigeFehlerDialog(context, ref),
+                      child: _StatusZahl(
+                        icon: Icons.error_outline,
+                        color: AwTokens.red,
+                        label: '${f.failed} fehlgeschlagen ›',
+                      ),
+                    ),
+                  if (f.unbekannt > 0)
+                    _StatusZahl(
+                      icon: Icons.cloud_off_outlined,
+                      color: AwTokens.mute,
+                      label: '${f.unbekannt} nicht angemeldet',
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
+          child: const Text('Schließen'),
         ),
       ],
     );
