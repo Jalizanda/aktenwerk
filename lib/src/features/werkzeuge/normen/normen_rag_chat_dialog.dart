@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/ai/norm_rag_service.dart';
 import '../../../core/theme/aw_tokens.dart';
+import '../../../core/web/inline_camera_overlay.dart';
 import '../../../core/web/web_compat.dart' as web_compat;
 import '../../../data/database/app_database.dart';
 import '../recherche_ablage/recherche_ablage_repository.dart';
@@ -126,6 +127,25 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
 
   Future<void> _fotoAufnehmen() async {
     try {
+      // Im Web (insb. iPadOS Safari unter chat.aktenwerk.app): schwebende
+      // Kompakt-Kamera (~20 % Bildschirmfläche), damit der Chat im Hintergrund
+      // sichtbar bleibt und Apple nicht die Vollbild-Kamera-App öffnet.
+      if (inlineCameraSupported) {
+        final inlineRes = await showInlineWebCameraOverlay(context);
+        if (inlineRes == null) return; // Nutzer hat geschlossen
+        if (!inlineRes.useSystemFallback && inlineRes.bytes != null) {
+          if (!mounted) return;
+          setState(() {
+            _entwurfAnhaenge.add(NormChatAnhang(
+              dateiname: inlineRes.name,
+              mimeType: 'image/jpeg',
+              base64Data: base64Encode(inlineRes.bytes!),
+            ));
+          });
+          return;
+        }
+      }
+
       final picker = ImagePicker();
       final photo = await picker.pickImage(
         source: ImageSource.camera,
@@ -136,6 +156,7 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
       final bytes = await photo.readAsBytes();
       final b64 = base64Encode(bytes);
       final mime = photo.mimeType ?? 'image/jpeg';
+      if (!mounted) return;
       setState(() {
         _entwurfAnhaenge.add(NormChatAnhang(
           dateiname: photo.name.isNotEmpty ? photo.name : 'Foto.jpg',

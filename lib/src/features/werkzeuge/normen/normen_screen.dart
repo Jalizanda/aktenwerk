@@ -11,6 +11,7 @@ import '../../../core/ai/norm_rag_service.dart';
 import '../../../core/ai/normen_aktualitaet_ki_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/aw_tokens.dart';
+import '../../../core/web/web_compat.dart' as web_compat;
 import '../../../data/database/app_database.dart';
 import '../../../data/database/database_provider.dart';
 import '../../../data/sync/auth_service.dart';
@@ -45,7 +46,10 @@ class NormenScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(normenListProvider);
     final filter = ref.watch(normenFilterProvider);
-    final isMobile = MediaQuery.sizeOf(context).width < 650;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isMobile = screenW < 650;
+    // Kompakte Ansicht für iPhone UND iPad (Hoch- & Querformat)
+    final isCompactUi = isMobile || web_compat.isIOSorIPad || screenW < 1100;
     final normIdsMitPdf = (async.valueOrNull ?? const <NormenData>[])
         .where(
           (n) =>
@@ -60,10 +64,10 @@ class NormenScreen extends ConsumerWidget {
         ModuleHeader(
           icon: Icons.menu_book_outlined,
           title: standalonePortal ? 'Aktenwerk · Normen-Bibliothek' : 'Normen',
-          subtitle: isMobile
+          subtitle: isCompactUi
               ? null
               : 'Normen-, Richtlinien- & Gesetze-Pool · Suche, KI-Chat & Gültigkeitshistorie (Von – Bis)',
-          actions: isMobile
+          actions: isCompactUi
               ? [
                   OutlinedButton.icon(
                     icon: const Icon(Icons.fact_check_outlined, size: 16),
@@ -196,9 +200,9 @@ class NormenScreen extends ConsumerWidget {
           onSearchChanged: (v) => ref
               .read(normenFilterProvider.notifier)
               .update((f) => f.copyWith(query: v)),
-          filters: isMobile
+          filters: isCompactUi
               ? [
-                  // Kompakte, nebeneinander angeordnete Filter-Leiste für iPhone
+                  // Kompakte, nebeneinander angeordnete Filter-Leiste für iPhone & iPad
                   SizedBox(
                     width: double.infinity,
                     child: SingleChildScrollView(
@@ -510,7 +514,7 @@ class NormenScreen extends ConsumerWidget {
               ],
             ),
           ),
-        if (!isMobile && normIdsMitPdf.isNotEmpty)
+        if (!isCompactUi && normIdsMitPdf.isNotEmpty)
           _IndexFortschrittWidget(normIdsMitPdf: normIdsMitPdf),
         Expanded(
           child: async.when(
@@ -526,7 +530,7 @@ class NormenScreen extends ConsumerWidget {
               final aktive = items.where((n) => n.aktiv).toList();
               final inaktive = items.where((n) => !n.aktiv).toList();
               return SingleChildScrollView(
-                padding: EdgeInsets.symmetric(vertical: isMobile ? 4 : 8),
+                padding: EdgeInsets.symmetric(vertical: isCompactUi ? 4 : 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1025,7 +1029,9 @@ class _NormenTabelleState extends ConsumerState<_NormenTabelle> {
             final cmp = Comparable.compare(ka, kb);
             return _sortAscending ? cmp : -cmp;
           }));
-    final isMobile = MediaQuery.sizeOf(context).width < 650;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final isMobile = screenW < 650;
+    final isCompactUi = isMobile || web_compat.isIOSorIPad || screenW < 1100;
 
     // ── Mobile: Kachel-Liste ──────────────────────────────────────────────
     if (isMobile) {
@@ -1062,21 +1068,22 @@ class _NormenTabelleState extends ConsumerState<_NormenTabelle> {
       );
     }
 
-    // ── Desktop: Resizable Table ─────────────────────────────────────────
+    // ── Desktop & iPad: Resizable Table ──────────────────────────────────
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 24, top: 4),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: dimmed ? AppTheme.slate500 : AppTheme.slate900,
+        if (!isCompactUi || dimmed)
+          Padding(
+            padding: const EdgeInsets.only(left: 24, top: 4),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: dimmed ? AppTheme.slate500 : AppTheme.slate900,
+              ),
             ),
           ),
-        ),
         _ResizableNormenTabelle(
           sortedItems: sorted,
           statusMap: statusMap,
@@ -1955,23 +1962,25 @@ class _TopInlineNormenKiChatBarState
         .map((s) => s.nummer.trim())
         .where((s) => s.isNotEmpty)
         .toSet();
-    // iPhone & schmale Fenster: Eingabefeld bekommt eine eigene Zeile in
-    // voller Breite, statt neben Label/Button/Chip auf 0 px zu schrumpfen.
-    final compact = MediaQuery.sizeOf(context).width < 760;
+    // iPhone & iPad (< 1050 px): 2-zeiliges Kompakt-Layout, damit das
+    // Eingabefeld auch im iPad-Hochformat volle Breite hat.
+    final screenW = MediaQuery.sizeOf(context).width;
+    final compact = screenW < 1050 || web_compat.isIOSorIPad;
+    final compactHeight = compact || screenW < 1100;
 
     final titel = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
           Icons.auto_awesome,
-          size: compact ? 15 : 18,
+          size: compactHeight ? 15 : 18,
           color: const Color(0xFF5B21B6),
         ),
-        SizedBox(width: compact ? 5 : 8),
+        SizedBox(width: compactHeight ? 5 : 8),
         Text(
           'KI-Chat über alle Normen:',
           style: TextStyle(
-            fontSize: compact ? 12 : 13,
+            fontSize: compactHeight ? 12 : 13,
             fontWeight: FontWeight.w700,
             color: const Color(0xFF5B21B6),
           ),
@@ -1985,15 +1994,15 @@ class _TopInlineNormenKiChatBarState
       textInputAction: TextInputAction.send,
       minLines: 1,
       maxLines: compact ? 3 : 1,
-      style: TextStyle(fontSize: compact ? 13 : 14),
+      style: TextStyle(fontSize: compactHeight ? 13 : 14),
       decoration: InputDecoration(
         hintText: compact
             ? 'Frage an alle Normen stellen …'
             : 'Frage an den gesamten Normen-Pool stellen (z. B. „Welche Normen gelten für Geländerhöhe & Feuerverzinkung?") …',
         isDense: true,
         contentPadding: EdgeInsets.symmetric(
-          horizontal: compact ? 10 : 12,
-          vertical: compact ? 7 : 10,
+          horizontal: compactHeight ? 10 : 12,
+          vertical: compactHeight ? 7 : 10,
         ),
         suffixIcon: _ctrl.text.isNotEmpty
             ? IconButton(
@@ -2010,6 +2019,12 @@ class _TopInlineNormenKiChatBarState
     );
 
     final fragenButton = FilledButton.icon(
+      style: compactHeight
+          ? FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            )
+          : null,
       icon: _loading
           ? const SizedBox(
               width: 14,
@@ -2042,12 +2057,12 @@ class _TopInlineNormenKiChatBarState
     final filterChip = Tooltip(
       message:
           'Wenn aktiv, wird die Normen-Tabelle unten automatisch auf die von der KI gefundenen Normen gefiltert.',
-      child: compact
+      child: compactHeight
           ? InkWell(
               borderRadius: BorderRadius.circular(14),
               onTap: () => toggleAutoFilter(!_autoFilterTable),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: _autoFilterTable
                       ? const Color(0xFFEDE9FE)
@@ -2102,9 +2117,9 @@ class _TopInlineNormenKiChatBarState
       ),
       padding: EdgeInsets.fromLTRB(
         compact ? 12 : 20,
-        compact ? 6 : 10,
+        compactHeight ? 6 : 10,
         compact ? 12 : 20,
-        compact ? 6 : 10,
+        compactHeight ? 6 : 10,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
