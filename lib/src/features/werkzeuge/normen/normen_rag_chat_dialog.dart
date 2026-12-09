@@ -1125,17 +1125,22 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final effectiveBottom = math.max(bottomInset, _webKeyboardInset);
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final extraBottom = math.max(safeBottom, effectiveBottom);
+    // Auf iPhone/iPad (insb. als Web-App/PWA) meldet Flutter Web oft
+    // safeBottom == 0, obwohl unten die iOS Home-/Siri-Leiste liegt.
+    // Daher mindestens 34 px Abstand nach unten, wenn die Tastatur zu ist.
+    final iosMinBottom =
+        (web_compat.isIOSorIPad || MediaQuery.sizeOf(context).width < 650)
+            ? 34.0
+            : 12.0;
+    final closedBottom = math.max(safeBottom + 12.0, iosMinBottom);
+    final bottomPad = effectiveBottom > 0
+        ? effectiveBottom + 12.0
+        : (widget.embedded ? closedBottom : 12.0);
 
     return AnimatedPadding(
       duration: const Duration(milliseconds: 150),
       curve: Curves.easeOut,
-      padding: EdgeInsets.fromLTRB(
-        12,
-        8,
-        12,
-        12 + (widget.embedded ? extraBottom : (effectiveBottom > 0 ? effectiveBottom : 0)),
-      ),
+      padding: EdgeInsets.fromLTRB(12, 8, 12, bottomPad),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1150,7 +1155,8 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
                       final a = _entwurfAnhaenge[i];
                       return Container(
                         margin: const EdgeInsets.only(right: 8, bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
                           color: scheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(8),
@@ -1166,11 +1172,14 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
                                       ? Icons.picture_as_pdf
                                       : Icons.insert_drive_file),
                               size: 16,
-                              color: a.istBild ? AwTokens.orange : scheme.primary,
+                              color: a.istBild
+                                  ? AwTokens.orange
+                                  : scheme.primary,
                             ),
                             const SizedBox(width: 6),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 160),
+                              constraints:
+                                  const BoxConstraints(maxWidth: 160),
                               child: Text(
                                 a.dateiname,
                                 style: const TextStyle(fontSize: 12),
@@ -1180,10 +1189,12 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
                             ),
                             const SizedBox(width: 4),
                             InkWell(
-                              onTap: () => setState(() => _entwurfAnhaenge.removeAt(i)),
+                              onTap: () => setState(
+                                  () => _entwurfAnhaenge.removeAt(i)),
                               child: const Padding(
                                 padding: EdgeInsets.all(2.0),
-                                child: Icon(Icons.close, size: 14, color: Colors.red),
+                                child: Icon(Icons.close,
+                                    size: 14, color: Colors.red),
                               ),
                             ),
                           ],
@@ -1196,93 +1207,124 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
             ),
           ],
           Builder(builder: (context) {
-            final isNarrow = MediaQuery.sizeOf(context).width < 500;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Tooltip(
-                  message: 'Foto direkt aufnehmen (Kamera)',
-                  child: IconButton(
-                    padding: isNarrow ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
-                    constraints: isNarrow ? const BoxConstraints() : null,
-                    icon: const Icon(Icons.photo_camera_outlined),
-                    onPressed: _laedt ? null : _fotoAufnehmen,
-                    color: scheme.primary,
-                  ),
-                ),
-                Tooltip(
-                  message: 'Foto oder Dokument (PDF, Bild, Text) hochladen',
-                  child: IconButton(
-                    padding: isNarrow ? const EdgeInsets.all(6) : const EdgeInsets.all(8),
-                    constraints: isNarrow ? const BoxConstraints() : null,
-                    icon: const Icon(Icons.add_photo_alternate_outlined),
-                    onPressed: _laedt ? null : _dokumentWaehlen,
-                    color: scheme.primary,
-                  ),
-                ),
-                SizedBox(width: isNarrow ? 2 : 4),
-                Expanded(
-                  child: TextField(
-                    controller: _eingabeCtrl,
-                    focusNode: _focusNode,
-                    enabled: !_laedt,
-                    minLines: 1,
-                    maxLines: 4,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.send,
-                    autocorrect: true,
-                    enableSuggestions: true,
-                    scrollPadding: const EdgeInsets.all(80),
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: 14,
+            final isNarrow = MediaQuery.sizeOf(context).width < 650;
+            // Größeres, mehrzeiliges und sauber scrollbares Eingabefeld in
+            // voller Breite — Aktionsbuttons (Kamera, Datei, Senden) sitzen
+            // kompakt in einer eigenen Zeile darunter.
+            return Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: isNarrow ? 64 : 56,
+                      maxHeight: isNarrow ? 180 : 200,
                     ),
-                    cursorColor: scheme.primary,
-                    decoration: InputDecoration(
-                      hintText: isNarrow
-                          ? 'Frage oder Foto/Dokument …'
-                          : 'Frage zur Normen-Bibliothek oder Foto/Dokument …',
-                      isDense: true,
-                      contentPadding: isNarrow
-                          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
-                          : null,
+                    child: TextField(
+                      controller: _eingabeCtrl,
+                      focusNode: _focusNode,
+                      enabled: !_laedt,
+                      minLines: isNarrow ? 2 : 2,
+                      maxLines: isNarrow ? 7 : 8,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      autocorrect: true,
+                      enableSuggestions: true,
+                      scrollPhysics: const BouncingScrollPhysics(),
+                      scrollPadding: const EdgeInsets.all(80),
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: isNarrow ? 15 : 14.5,
+                        height: 1.35,
+                      ),
+                      cursorColor: scheme.primary,
+                      decoration: InputDecoration(
+                        hintText: isNarrow
+                            ? 'Frage zur Normen-Bibliothek oder Foto/Dokument …'
+                            : 'Frage zur Normen-Bibliothek oder Foto/Dokument …',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 4,
+                        ),
+                      ),
+                      onChanged: (_) {
+                        if (_webKeyboardInset == 0.0) {
+                          _updateKeyboardInset();
+                        }
+                      },
                     ),
-                    onChanged: (_) {
-                      if (_webKeyboardInset == 0.0) {
-                        _updateKeyboardInset();
-                      }
-                    },
-                    onSubmitted: (_) => _senden(),
                   ),
-                ),
-                SizedBox(width: isNarrow ? 4 : 8),
-                if (isNarrow)
-                  IconButton.filled(
-
-                    onPressed: _laedt ? null : _senden,
-                    icon: _laedt
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.send, size: 18),
-                    style: IconButton.styleFrom(
-                      backgroundColor: scheme.primary,
-                    ),
-                  )
-                else
-                  FilledButton.icon(
-                    onPressed: _laedt ? null : _senden,
-                    icon: _laedt
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.send, size: 16),
-                    label: const Text('Senden'),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Tooltip(
+                        message: 'Foto direkt aufnehmen (Kamera)',
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(
+                            Icons.photo_camera_outlined,
+                            size: 21,
+                          ),
+                          onPressed: _laedt ? null : _fotoAufnehmen,
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Tooltip(
+                        message:
+                            'Foto oder Dokument (PDF, Bild, Text) hochladen',
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(
+                            Icons.add_photo_alternate_outlined,
+                            size: 21,
+                          ),
+                          onPressed: _laedt ? null : _dokumentWaehlen,
+                          color: scheme.primary,
+                        ),
+                      ),
+                      const Spacer(),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isNarrow ? 14 : 16,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: _laedt ? null : _senden,
+                        icon: _laedt
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.send, size: 16),
+                        label: const Text('Senden'),
+                      ),
+                    ],
                   ),
-              ],
+                ],
+              ),
             );
           }),
         ],
