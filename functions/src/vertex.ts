@@ -239,17 +239,12 @@ export interface AnswerArgs {
 }
 
 /**
- * Ruft Gemini 3.5 Flash via Vertex AI an und liefert den Antworttext zurück.
- * Unterstützt multimodale Eingaben (Bilder, Dokumente, PDFs).
+ * Ruft Gemini via Vertex AI auf und liefert den Antworttext zurück.
+ * Unterstützt multimodale Eingaben (Bilder, Dokumente, PDFs) sowie automatisches
+ * Retry + Multi-Region-Fallback (europe-west1 → europe-west4 → global) bei
+ * transienten 429 RESOURCE_EXHAUSTED / 503-Antworten.
  */
 export async function generateAnswer(args: AnswerArgs): Promise<string> {
-  const host =
-    GEN_LOCATION === "global"
-      ? "aiplatform.googleapis.com"
-      : `${GEN_LOCATION}-aiplatform.googleapis.com`;
-  const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${GEN_LOCATION}/publishers/google/models/${GEN_MODEL}:generateContent`;
-  const auth = await getAuthHeader();
-
   const contents: { role: string; parts: unknown[] }[] = [];
   for (const turn of args.historie ?? []) {
     const role = turn.rolle === "user" ? "user" : "model";
@@ -285,21 +280,66 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
         : {}),
     },
   };
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: auth, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!resp.ok) {
-    const errText = await resp.text();
-    throw new Error(
-      `Gemini-Aufruf fehlgeschlagen (${resp.status}): ${errText.slice(0, 500)}`
-    );
+
+  // Multi-Region-Fallback gegen 429 RESOURCE_EXHAUSTED (Dynamic Shared Quota)
+  const locations = Array.from(
+    new Set([GEN_LOCATION, "europe-west4", "europe-west3", "global"])
+  );
+
+  let lastStatus = 0;
+  let lastErrText = "";
+
+  for (let i = 0; i < locations.length; i++) {
+    const loc = locations[i];
+    const host =
+      loc === "global"
+        ? "aiplatform.googleapis.com"
+        : `${loc}-aiplatform.googleapis.com`;
+    const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${loc}/publishers/google/models/${GEN_MODEL}:generateContent`;
+
+    // Bis zu 2 Versuche pro Region bei 429/503/500
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const auth = await getAuthHeader(attempt > 0);
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        const cand = data.candidates?.[0];
+        return cand?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+      }
+
+      lastStatus = resp.status;
+      lastErrText = await resp.text();
+      if (resp.status === 401) {
+        invalidateTokenCache();
+      }
+
+      const retriable =
+        resp.status === 429 ||
+        resp.status === 503 ||
+        resp.status === 500 ||
+        resp.status === 401;
+      if (!retriable) {
+        throw new Error(
+          `Gemini-Aufruf fehlgeschlagen (${lastStatus}): ${lastErrText.slice(0, 500)}`
+        );
+      }
+
+      // Bei 429/503 kurz warten und ggf. sofort auf die nächste Region ausweichen
+      if (attempt === 0 && i < locations.length - 1 && resp.status === 429) {
+        await new Promise((r) => setTimeout(r, 600));
+        break; // direkt nächste Region versuchen
+      }
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
   }
-  const data = (await resp.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-  };
-  const cand = data.candidates?.[0];
-  const text = cand?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  return text;
+
+  throw new Error(
+    `Gemini-Aufruf fehlgeschlagen (${lastStatus}): ${lastErrText.slice(0, 500)}`
+  );
 }
