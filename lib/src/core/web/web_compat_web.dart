@@ -208,14 +208,45 @@ double get visualViewportKeyboardInset {
 }
 
 /// Stream für Änderungen des VisualViewports (z. B. Tastatur auf-/zugeklappt
-/// auf iPadOS / iOS Safari).
+/// auf iPadOS / iOS Safari). Lauscht sowohl auf `resize` als auch auf `scroll`,
+/// da iOS Safari/PWA beim Einblenden der Tastatur häufig zuerst `scroll` feuert.
 Stream<double> get visualViewportKeyboardStream {
   try {
     final vv = web.window.visualViewport;
     if (vv == null) return const Stream.empty();
-    return web.EventStreamProviders.resizeEvent
-        .forTarget(vv)
-        .map((_) => visualViewportKeyboardInset);
+    late StreamController<double> controller;
+    StreamSubscription<web.Event>? resizeSub;
+    StreamSubscription<web.Event>? scrollSub;
+
+    void emit() {
+      if (controller.isClosed) return;
+      final inset = visualViewportKeyboardInset;
+      // Falls iOS Safari das gesamte Layout-Viewport nach oben geschoben hat,
+      // setzen wir das Scroll-Offset sanft zurück, sobald die Tastatur offen ist,
+      // damit die Kopfzeile oben bleibt und die Eingabe über der Tastatur sitzt.
+      if (inset > 0 && (vv.offsetTop > 1 || web.window.scrollY > 1)) {
+        resetWindowScroll();
+      }
+      controller.add(inset);
+    }
+
+    controller = StreamController<double>.broadcast(
+      onListen: () {
+        resizeSub =
+            web.EventStreamProviders.resizeEvent.forTarget(vv).listen((_) {
+          emit();
+        });
+        scrollSub =
+            web.EventStreamProviders.scrollEvent.forTarget(vv).listen((_) {
+          emit();
+        });
+      },
+      onCancel: () {
+        resizeSub?.cancel();
+        scrollSub?.cancel();
+      },
+    );
+    return controller.stream;
   } catch (_) {
     return const Stream.empty();
   }

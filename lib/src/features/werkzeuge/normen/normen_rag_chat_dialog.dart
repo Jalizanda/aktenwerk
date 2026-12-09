@@ -42,6 +42,7 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
   final List<NormChatNachricht> _historie = [];
   int? _aktiveChatId;
   bool _laedt = false;
+  int _anfrageGeneration = 0;
   bool _fastMode = true;
   String? _fehler;
   final bool _autoSpeichern = true;
@@ -87,15 +88,14 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
 
   void _handleFocusChange(bool hasFocus) {
     _updateKeyboardInset();
-    if (hasFocus) {
-      web_compat.resetWindowScroll();
-    }
     // Safari auf iPadOS/iOS schiebt die Tastatur mit einer Animation ein (ca. 300-500ms).
-    for (final ms in [50, 150, 250, 400, 600]) {
+    // Wir pollen sanft das VisualViewport-Inset nach der Animation (ohne bei 0ms
+    // window.scrollTo(0,0) zu erzwingen, was unter iOS WebKit den Fokus stören kann).
+    for (final ms in [150, 350, 600]) {
       Future.delayed(Duration(milliseconds: ms), () {
         if (!mounted) return;
         _updateKeyboardInset();
-        if (hasFocus) {
+        if (hasFocus && _webKeyboardInset > 0) {
           web_compat.resetWindowScroll();
           _zumEnde();
         }
@@ -218,6 +218,7 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
     final text = _eingabeCtrl.text.trim();
     if ((text.isEmpty && _entwurfAnhaenge.isEmpty) || _laedt) return;
     final anhaenge = List<NormChatAnhang>.from(_entwurfAnhaenge);
+    final generation = ++_anfrageGeneration;
     _eingabeCtrl.clear();
     setState(() {
       _entwurfAnhaenge.clear();
@@ -250,7 +251,7 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
         anhaenge: me.anhaenge,
         fastMode: _fastMode,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _anfrageGeneration) return;
       setState(() {
         _historie.add(NormChatNachricht(
           rolle: 'assistant',
@@ -266,12 +267,16 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
           id: _aktiveChatId,
           nachrichten: _historie,
         );
-        if (mounted) setState(() => _aktiveChatId = id);
+        if (mounted && generation == _anfrageGeneration) {
+          setState(() => _aktiveChatId = id);
+        }
       }
     } catch (e) {
-      if (mounted) setState(() => _fehler = e.toString());
+      if (mounted && generation == _anfrageGeneration) {
+        setState(() => _fehler = e.toString());
+      }
     } finally {
-      if (mounted) {
+      if (mounted && generation == _anfrageGeneration) {
         setState(() => _laedt = false);
         WidgetsBinding.instance.addPostFrameCallback((_) => _zumEnde());
       }
@@ -288,15 +293,18 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
   }
 
   void _neuerChat() {
+    _anfrageGeneration++;
     setState(() {
       _historie.clear();
       _aktiveChatId = null;
+      _laedt = false;
       _fehler = null;
       _eingabeCtrl.clear();
     });
   }
 
   Future<void> _ladeChat(NormChat chat) async {
+    _anfrageGeneration++;
     final repo = ref.read(normChatHistoryRepositoryProvider);
     final nachrichten = repo.ladeNachrichten(chat);
     setState(() {
@@ -304,6 +312,7 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
         ..clear()
         ..addAll(nachrichten);
       _aktiveChatId = chat.id;
+      _laedt = false;
       _fehler = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _zumEnde());
@@ -761,6 +770,8 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
               ? const _LeererZustand()
               : ListView.builder(
                   controller: _scrollCtrl,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.all(16),
                   itemCount: _historie.length,
                   itemBuilder: (_, i) => _ChatEintrag(
@@ -1134,7 +1145,7 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
             : 12.0;
     final closedBottom = math.max(safeBottom + 12.0, iosMinBottom);
     final bottomPad = effectiveBottom > 0
-        ? effectiveBottom + 12.0
+        ? effectiveBottom + 8.0
         : (widget.embedded ? closedBottom : 12.0);
 
     return AnimatedPadding(
@@ -1230,8 +1241,11 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
                     child: TextField(
                       controller: _eingabeCtrl,
                       focusNode: _focusNode,
-                      enabled: !_laedt,
-                      minLines: isNarrow ? 2 : 2,
+                      // Immer aktiv lassen, damit auf iOS/iPadOS die Tastatur
+                      // jederzeit aufgeht und Text vorgeschrieben werden kann;
+                      // nur der Senden-Button ist während _laedt gesperrt.
+                      enabled: true,
+                      minLines: 2,
                       maxLines: isNarrow ? 7 : 8,
                       keyboardType: TextInputType.multiline,
                       textInputAction: TextInputAction.newline,
@@ -1241,7 +1255,9 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
                       scrollPadding: const EdgeInsets.all(80),
                       style: TextStyle(
                         color: scheme.onSurface,
-                        fontSize: isNarrow ? 15 : 14.5,
+                        // Mindestens 16px auf Mobilgeräten verhindert iOS-Safari
+                        // Auto-Zoom und Viewport-Sprünge beim Fokussieren.
+                        fontSize: isNarrow ? 16 : 15,
                         height: 1.35,
                       ),
                       cursorColor: scheme.primary,
