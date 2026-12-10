@@ -88,3 +88,28 @@ void resetWindowScroll() {}
 /// Prüft, ob das Gerät ein iOS- oder iPadOS-Gerät ist.
 bool get isIOSorIPad => false;
 
+// ---------------- Bild-Komprimierung für Uploads (Native) ----------------
+
+/// Ergebnis einer clientseitigen Bild-Komprimierung vor dem Upload.
+class CompressedImageResult {
+  const CompressedImageResult({
+    required this.bytes,
+    required this.mimeType,
+  });
+
+  final Uint8List bytes;
+  final String mimeType;
+}
+
+/// Verkleinert und komprimiert ein Bild vor dem Upload.
+/// Auf nativen Plattformen (iOS/Android/Desktop) übernimmt `image_picker`
+/// bereits `maxWidth`/`imageQuality`; hier erfolgt ein sicherer Durchlauf.
+Future<CompressedImageResult> compressImageForUpload(
+  Uint8List bytes, {
+  required String mimeType,
+  int maxDimension = 1600,
+  double quality = 0.82,
+}) async {
+  return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+}
+

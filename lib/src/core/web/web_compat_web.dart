@@ -1,7 +1,9 @@
 /// Web-Implementation. Kapselt `package:web` + `dart:js_interop` so,
 /// dass die rufende Stelle nichts davon mitbekommt.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
@@ -275,6 +277,102 @@ bool get isIOSorIPad {
     return false;
   } catch (_) {
     return false;
+  }
+}
+
+// ---------------- Bild-Komprimierung für Uploads (HTML5 Canvas) ----------------
+
+/// Ergebnis einer clientseitigen Bild-Komprimierung vor dem Upload.
+class CompressedImageResult {
+  const CompressedImageResult({
+    required this.bytes,
+    required this.mimeType,
+  });
+
+  final Uint8List bytes;
+  final String mimeType;
+}
+
+/// Verkleinert und komprimiert ein Bild (JPEG/PNG/WEBP/HEIC) hardwarebeschleunigt
+/// über ein HTML5-Canvas auf maximal [maxDimension] px Kantenlänge (JPEG).
+/// So bleiben Texte auf Arbeitsblättern/Dokumenten gestochen scharf, während
+/// iPhone-Fotos von 4–8 MB auf ca. 200–350 KB schrumpfen.
+Future<CompressedImageResult> compressImageForUpload(
+  Uint8List bytes, {
+  required String mimeType,
+  int maxDimension = 1600,
+  double quality = 0.82,
+}) async {
+  String? objectUrl;
+  try {
+    final blob = web.Blob(
+      <JSAny>[bytes.toJS].toJS,
+      web.BlobPropertyBag(type: mimeType),
+    );
+    objectUrl = web.URL.createObjectURL(blob);
+
+    final img = web.HTMLImageElement();
+    final loadCompleter = Completer<void>();
+    img.onload = ((web.Event _) {
+      if (!loadCompleter.isCompleted) loadCompleter.complete();
+    }).toJS;
+    img.onerror = ((web.Event _) {
+      if (!loadCompleter.isCompleted) {
+        loadCompleter.completeError(Exception('Image decode failed'));
+      }
+    }).toJS;
+    img.src = objectUrl;
+
+    await loadCompleter.future.timeout(const Duration(seconds: 15));
+
+    final srcW = img.naturalWidth;
+    final srcH = img.naturalHeight;
+    if (srcW <= 0 || srcH <= 0) {
+      return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+    }
+
+    final longest = math.max(srcW, srcH);
+    final scale = longest > maxDimension ? (maxDimension / longest) : 1.0;
+    final targetW = math.max(1, (srcW * scale).round());
+    final targetH = math.max(1, (srcH * scale).round());
+
+    final canvas = web.HTMLCanvasElement()
+      ..width = targetW
+      ..height = targetH;
+    final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D?;
+    if (ctx == null) {
+      return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+    }
+    // Weißer Hintergrund für evtl. transparente PNGs
+    ctx.fillStyle = '#FFFFFF'.toJS;
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    final dataUrl = canvas.toDataURL('image/jpeg', quality.toJS);
+    final commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) {
+      return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+    }
+    final compressed = base64Decode(dataUrl.substring(commaIdx + 1));
+    if (compressed.isEmpty) {
+      return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+    }
+    // Komprimierte Version nutzen, wenn sie kleiner ist oder das Bild
+    // skaliert / von HEIC/PNG in JPEG gewandelt wurde.
+    if (compressed.length < bytes.length ||
+        scale < 1.0 ||
+        mimeType != 'image/jpeg') {
+      return CompressedImageResult(bytes: compressed, mimeType: 'image/jpeg');
+    }
+    return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+  } catch (_) {
+    return CompressedImageResult(bytes: bytes, mimeType: mimeType);
+  } finally {
+    if (objectUrl != null) {
+      try {
+        web.URL.revokeObjectURL(objectUrl);
+      } catch (_) {}
+    }
   }
 }
 

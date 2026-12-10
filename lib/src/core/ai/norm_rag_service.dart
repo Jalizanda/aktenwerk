@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -427,16 +428,38 @@ class NormRagService {
       if (orgId != null) 'orgId': orgId,
       'fastMode': fastMode,
     });
-    final response = await http
-        .post(
-          Uri.parse(_chatEndpoint),
-          headers: {
-            'Content-Type': 'application/json',
-            if (idToken != null) 'Authorization': 'Bearer $idToken',
-          },
-          body: body,
-        )
-        .timeout(const Duration(seconds: 90));
+    final bodyBytes = utf8.encode(body).length;
+    const maxPayloadBytes = 9 * 1024 * 1024; // 9 MB (Hosting-Proxy-Limit: 10 MB)
+    if (bodyBytes > maxPayloadBytes) {
+      final mb = (bodyBytes / (1024 * 1024)).toStringAsFixed(1);
+      throw Exception(
+        'Die Anhänge sind zusammen zu groß ($mb MB, max. 9 MB). '
+        'Bitte sende weniger Dateien auf einmal oder ein kleineres PDF.',
+      );
+    }
+    final http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse(_chatEndpoint),
+            headers: {
+              'Content-Type': 'application/json',
+              if (idToken != null) 'Authorization': 'Bearer $idToken',
+            },
+            body: body,
+          )
+          .timeout(const Duration(seconds: 90));
+    } on TimeoutException {
+      throw Exception(
+        'Zeitüberschreitung beim Senden (über 90 s). '
+        'Bitte versuche es mit weniger Anhängen erneut.',
+      );
+    } on http.ClientException {
+      throw Exception(
+        'Verbindung beim Senden unterbrochen (z. B. durch Netzwechsel, '
+        'gesperrtes Display oder zu große Anhänge). Bitte erneut senden.',
+      );
+    }
     if (response.statusCode != 200) {
       throw Exception(
           'Chat-Aufruf fehlgeschlagen (${response.statusCode}): ${response.body}');

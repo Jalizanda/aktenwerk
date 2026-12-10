@@ -134,12 +134,18 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
         final inlineRes = await showInlineWebCameraOverlay(context);
         if (inlineRes == null) return; // Nutzer hat geschlossen
         if (!inlineRes.useSystemFallback && inlineRes.bytes != null) {
+          final compressed = await web_compat.compressImageForUpload(
+            inlineRes.bytes!,
+            mimeType: 'image/jpeg',
+            maxDimension: 1600,
+            quality: 0.82,
+          );
           if (!mounted) return;
           setState(() {
             _entwurfAnhaenge.add(NormChatAnhang(
               dateiname: inlineRes.name,
-              mimeType: 'image/jpeg',
-              base64Data: base64Encode(inlineRes.bytes!),
+              mimeType: compressed.mimeType,
+              base64Data: base64Encode(compressed.bytes),
             ));
           });
           return;
@@ -153,14 +159,22 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
         maxWidth: 1920,
       );
       if (photo == null) return;
-      final bytes = await photo.readAsBytes();
-      final b64 = base64Encode(bytes);
-      final mime = photo.mimeType ?? 'image/jpeg';
+      final rawBytes = await photo.readAsBytes();
+      final rawMime = photo.mimeType ?? 'image/jpeg';
+      // Im Web ignoriert image_picker maxWidth/imageQuality — daher hier
+      // gezielt auf 1600 px / JPEG 82 % komprimieren (schneller Upload, scharfer Text).
+      final compressed = await web_compat.compressImageForUpload(
+        rawBytes,
+        mimeType: rawMime,
+        maxDimension: 1600,
+        quality: 0.82,
+      );
+      final b64 = base64Encode(compressed.bytes);
       if (!mounted) return;
       setState(() {
         _entwurfAnhaenge.add(NormChatAnhang(
           dateiname: photo.name.isNotEmpty ? photo.name : 'Foto.jpg',
-          mimeType: mime,
+          mimeType: compressed.mimeType,
           base64Data: b64,
         ));
       });
@@ -177,27 +191,58 @@ class _NormenRagChatDialogState extends ConsumerState<NormenRagChatDialog> {
     try {
       final res = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['jpg', 'jpeg', 'png', 'webp', 'pdf', 'txt'],
+        allowedExtensions: [
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
+          'heic',
+          'heif',
+          'pdf',
+          'txt',
+        ],
         allowMultiple: true,
         withData: true,
       );
       if (res == null || res.files.isEmpty) return;
       final neueAnhaenge = <NormChatAnhang>[];
       for (final file in res.files) {
-        final bytes = file.bytes;
-        if (bytes == null || bytes.isEmpty) continue;
+        final rawBytes = file.bytes;
+        if (rawBytes == null || rawBytes.isEmpty) continue;
         final ext = file.extension?.toLowerCase() ?? '';
         String mime = 'application/octet-stream';
-        if (ext == 'pdf') mime = 'application/pdf';
-        else if (ext == 'jpg' || ext == 'jpeg') mime = 'image/jpeg';
-        else if (ext == 'png') mime = 'image/png';
-        else if (ext == 'webp') mime = 'image/webp';
-        else if (ext == 'txt') mime = 'text/plain';
+        if (ext == 'pdf') {
+          mime = 'application/pdf';
+        } else if (ext == 'jpg' || ext == 'jpeg') {
+          mime = 'image/jpeg';
+        } else if (ext == 'png') {
+          mime = 'image/png';
+        } else if (ext == 'webp') {
+          mime = 'image/webp';
+        } else if (ext == 'heic') {
+          mime = 'image/heic';
+        } else if (ext == 'heif') {
+          mime = 'image/heif';
+        } else if (ext == 'txt') {
+          mime = 'text/plain';
+        }
+
+        Uint8List uploadBytes = rawBytes;
+        if (mime.startsWith('image/')) {
+          final compressed = await web_compat.compressImageForUpload(
+            rawBytes,
+            mimeType: mime,
+            maxDimension: 1600,
+            quality: 0.82,
+          );
+          uploadBytes = compressed.bytes;
+          mime = compressed.mimeType;
+        }
 
         neueAnhaenge.add(NormChatAnhang(
           dateiname: file.name,
           mimeType: mime,
-          base64Data: base64Encode(bytes),
+          base64Data: base64Encode(uploadBytes),
         ));
       }
       if (neueAnhaenge.isNotEmpty && mounted) {
