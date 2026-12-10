@@ -30,7 +30,14 @@ import type { Response } from "express";
 import { setGlobalOptions } from "firebase-functions/v2";
 import * as logger from "firebase-functions/logger";
 
-import { embedTexts, generateAnswer, rerankCandidates, RankCandidate } from "./vertex";
+import {
+  embedTexts,
+  generateAnswer,
+  rerankCandidates,
+  RankCandidate,
+  GEN_MODEL_FAST,
+  GEN_MODEL_PRO,
+} from "./vertex";
 import { extractPdfChunks } from "./pdf";
 
 setGlobalOptions({ region: "europe-west1", maxInstances: 5 });
@@ -756,12 +763,15 @@ async function fuehreNormChatAus(
     : "";
   const userPrompt = `Auszüge aus der Normen-Bibliothek:\n\n${kontext}${ocrHinweis}\n\nFrage / Auftrag: ${frage}\n\nAntwort:`;
 
+  const gewaehltesModell = fastMode ? GEN_MODEL_FAST : GEN_MODEL_PRO;
+
   const [antwortRaw, urlMap] = await Promise.all([
     generateAnswer({
       system: systemAnweisung,
       historie: historie.slice(-6),
       userPrompt,
       anhaenge,
+      model: gewaehltesModell,
     }),
     ladePdfUrls(db, quellen),
   ]);
@@ -771,7 +781,7 @@ async function fuehreNormChatAus(
   return {
     antwort,
     quellen: relevanteQuellen,
-    modell: "gemini-2.5-flash",
+    modell: gewaehltesModell,
     dauerMs: String(Date.now() - t0),
     anzahlChunks: String(scoredDocs.length),
   };
@@ -873,11 +883,12 @@ export const normChatHttp = onRequest(
           temperature: 0.1,
           maxOutputTokens: 8192,
           responseMimeType: "application/json",
+          model: GEN_MODEL_FAST,
         });
         res.json({
           antwort: rawJson,
           quellen: [],
-          modell: "gemini-2.5-flash",
+          modell: GEN_MODEL_FAST,
           dauerMs: "0",
           anzahlChunks: "0",
         });

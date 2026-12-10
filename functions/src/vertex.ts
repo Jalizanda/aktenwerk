@@ -10,7 +10,9 @@ const PROJECT_ID = process.env.GCLOUD_PROJECT ?? "aktenwerk-88c35";
 const EMBED_LOCATION = "europe-west1";
 const EMBEDDING_MODEL = "text-multilingual-embedding-002";
 const GEN_LOCATION = process.env.GEN_LOCATION ?? "europe-west1";
-const GEN_MODEL = "gemini-2.5-flash";
+export const GEN_MODEL_FAST = process.env.GEN_MODEL_FAST ?? "gemini-3.8-flash";
+export const GEN_MODEL_PRO = process.env.GEN_MODEL_PRO ?? "gemini-3.1-pro-preview";
+const GEN_MODEL_FALLBACK = "gemini-2.5-flash";
 const RANKING_MODEL = "semantic-ranker-default@latest";
 
 export type EmbeddingTaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
@@ -236,13 +238,14 @@ export interface AnswerArgs {
   temperature?: number;
   maxOutputTokens?: number;
   responseMimeType?: string;
+  model?: string;
 }
 
 /**
  * Ruft Gemini via Vertex AI auf und liefert den Antworttext zurück.
- * Unterstützt multimodale Eingaben (Bilder, Dokumente, PDFs) sowie automatisches
- * Retry + Multi-Region-Fallback (europe-west1 → europe-west4 → global) bei
- * transienten 429 RESOURCE_EXHAUSTED / 503-Antworten.
+ * Standardmäßig werden Gemini 3.8 Flash (FAST) bzw. Gemini 3.1 Pro (Standard)
+ * über den Global-Endpoint angesprochen, mit automatischem Fallback auf
+ * Gemini 2.5 Flash (EU-Multi-Region) bei 429/503/404.
  */
 export async function generateAnswer(args: AnswerArgs): Promise<string> {
   const contents: { role: string; parts: unknown[] }[] = [];
@@ -281,23 +284,39 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
     },
   };
 
-  // Multi-Region-Fallback gegen 429 RESOURCE_EXHAUSTED (Dynamic Shared Quota)
-  const locations = Array.from(
-    new Set([GEN_LOCATION, "europe-west4", "europe-west3", "global"])
-  );
+  const requestedModel = args.model ?? GEN_MODEL_FAST;
+  const targets: { model: string; location: string }[] = [];
+
+  if (requestedModel.startsWith("gemini-3")) {
+    targets.push({ model: requestedModel, location: "global" });
+    if (requestedModel !== GEN_MODEL_FAST) {
+      targets.push({ model: GEN_MODEL_FAST, location: "global" });
+    }
+    targets.push(
+      { model: GEN_MODEL_FALLBACK, location: GEN_LOCATION },
+      { model: GEN_MODEL_FALLBACK, location: "europe-west4" },
+      { model: GEN_MODEL_FALLBACK, location: "global" }
+    );
+  } else {
+    for (const loc of Array.from(
+      new Set([GEN_LOCATION, "europe-west4", "europe-west3", "global"])
+    )) {
+      targets.push({ model: requestedModel, location: loc });
+    }
+  }
 
   let lastStatus = 0;
   let lastErrText = "";
 
-  for (let i = 0; i < locations.length; i++) {
-    const loc = locations[i];
+  for (let i = 0; i < targets.length; i++) {
+    const { model, location: loc } = targets[i];
     const host =
       loc === "global"
         ? "aiplatform.googleapis.com"
         : `${loc}-aiplatform.googleapis.com`;
-    const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${loc}/publishers/google/models/${GEN_MODEL}:generateContent`;
+    const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${loc}/publishers/google/models/${model}:generateContent`;
 
-    // Bis zu 2 Versuche pro Region bei 429/503/500
+    // Bis zu 2 Versuche pro Ziel bei 429/503/500
     for (let attempt = 0; attempt < 2; attempt++) {
       const auth = await getAuthHeader(attempt > 0);
       const resp = await fetch(url, {
@@ -319,6 +338,11 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
         invalidateTokenCache();
       }
 
+      // Bei 404 (Modell in dieser Region nicht verfügbar) direkt nächstes Ziel versuchen
+      if (resp.status === 404 && i < targets.length - 1) {
+        break;
+      }
+
       const retriable =
         resp.status === 429 ||
         resp.status === 503 ||
@@ -330,10 +354,10 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
         );
       }
 
-      // Bei 429/503 kurz warten und ggf. sofort auf die nächste Region ausweichen
-      if (attempt === 0 && i < locations.length - 1 && resp.status === 429) {
+      // Bei 429/503 kurz warten und ggf. sofort auf das nächste Ziel ausweichen
+      if (attempt === 0 && i < targets.length - 1 && resp.status === 429) {
         await new Promise((r) => setTimeout(r, 600));
-        break; // direkt nächste Region versuchen
+        break;
       }
       await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
     }
