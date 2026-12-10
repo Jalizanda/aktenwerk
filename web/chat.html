@@ -647,13 +647,14 @@
       min-height: 18px;
     }
 
-    /* Compact Inline Camera (~20% of screen on iPad/Desktop) */
+    /* Compact Inline Camera (~20% of screen on iPhone, iPad & Desktop) */
     #cameraFloat {
       position: fixed;
-      right: 16px;
-      bottom: calc(96px + var(--safe-bottom));
-      width: min(320px, 44vw);
-      aspect-ratio: 4 / 3;
+      right: 12px;
+      bottom: calc(116px + var(--safe-bottom));
+      width: min(300px, 52vw);
+      aspect-ratio: 3 / 4;
+      max-height: 36dvh;
       background: #000;
       border-radius: 16px;
       overflow: hidden;
@@ -662,6 +663,12 @@
       display: none;
       flex-direction: column;
       z-index: 900;
+    }
+    @media (min-width: 700px) {
+      #cameraFloat {
+        aspect-ratio: 4 / 3;
+        width: min(320px, 38vw);
+      }
     }
     #cameraFloat.show { display: flex; }
     #cameraFloat video {
@@ -1412,12 +1419,13 @@
     fileInput.addEventListener('change', () => handleSelectedFiles(fileInput.files));
     cameraInput.addEventListener('change', () => handleSelectedFiles(cameraInput.files));
 
-    // Compact Inline Camera (~20% on iPad/Desktop; direct fast system camera on iPhone)
+    // Compact Inline Camera (~20% of screen on iPhone, iPad & Desktop;
+    // falls back to system camera only if getUserMedia is unavailable/denied)
     let camStream = null;
     let camFacing = 'environment';
 
     async function openInlineCamera() {
-      if (!navigator.mediaDevices?.getUserMedia || isIPhone) {
+      if (!navigator.mediaDevices?.getUserMedia) {
         cameraInput.value = '';
         cameraInput.click();
         return;
