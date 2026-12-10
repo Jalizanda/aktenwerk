@@ -68,36 +68,124 @@
       border-bottom: 1px solid var(--border);
     }
 
-    .chat-select-wrap {
-      position: relative;
-      flex: 0 1 170px;
+    .chat-picker-btn {
+      flex: 0 1 180px;
       min-width: 110px;
-    }
-
-    .chat-select {
-      width: 100%;
-      appearance: none;
-      -webkit-appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 6px 26px 6px 10px;
+      padding: 6px 10px;
       font-size: 13px;
       font-weight: 600;
       color: var(--text);
-      text-overflow: ellipsis;
       cursor: pointer;
+      text-align: left;
     }
-
-    .chat-select-wrap::after {
-      content: '▾';
-      position: absolute;
-      right: 9px;
-      top: 50%;
-      transform: translateY(-50%);
+    .chat-picker-btn:active { background: var(--surface-alt); }
+    .chat-picker-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chat-picker-caret {
       font-size: 11px;
       color: var(--muted);
-      pointer-events: none;
+      flex: 0 0 auto;
+    }
+
+    /* Chat History Drawer / Modal */
+    dialog#historyDialog {
+      width: min(440px, 94vw);
+      max-height: 82dvh;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 0;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+      background: var(--surface);
+    }
+    dialog#historyDialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+    .hist-search-wrap {
+      padding: 10px 14px 8px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+    }
+    .hist-search {
+      flex: 1;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 15px;
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+    }
+    .hist-search:focus { border-color: var(--orange); }
+    .hist-list {
+      overflow-y: auto;
+      max-height: 58dvh;
+      padding: 8px 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hist-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      cursor: pointer;
+    }
+    .hist-item.active {
+      border-color: var(--orange);
+      background: var(--orange-soft);
+    }
+    .hist-item-main {
+      flex: 1;
+      min-width: 0;
+    }
+    .hist-item-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hist-item-date {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .hist-act-btn {
+      flex: 0 0 auto;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+      padding: 0;
+    }
+    .hist-act-btn:active { background: var(--surface-alt); }
+    .hist-act-btn.danger { color: var(--danger); border-color: #FECACA; background: #FEF2F2; }
+    .hist-empty {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13.5px;
+      padding: 24px 12px;
     }
 
     .btn-new {
@@ -705,11 +793,10 @@
   <!-- Main Chat UI -->
   <div id="app">
     <header class="topbar">
-      <div class="chat-select-wrap">
-        <select id="chatSelect" class="chat-select" aria-label="Chat-Verlauf auswählen">
-          <option value="">Neuer Chat</option>
-        </select>
-      </div>
+      <button type="button" id="chatPickerBtn" class="chat-picker-btn" aria-label="Chats verwalten und wechseln">
+        <span id="chatPickerLabel" class="chat-picker-label">Neuer Chat</span>
+        <span class="chat-picker-caret">▾</span>
+      </button>
       <button type="button" id="newChatBtn" class="btn-new" title="Neuen Chat starten">+ Neu</button>
       <div class="spacer"></div>
       <button type="button" id="fastToggle" class="fast-toggle" title="FAST-Modus: sehr schnelle, prägnante Antworten">
@@ -786,6 +873,19 @@
     </div>
   </div>
 
+  <!-- Chat History / Management Dialog -->
+  <dialog id="historyDialog">
+    <div class="dlg-head">
+      <h3>Gespeicherte Chats</h3>
+      <button type="button" class="icon-btn" id="histClose" aria-label="Schließen">&times;</button>
+    </div>
+    <div class="hist-search-wrap">
+      <input type="search" id="histSearch" class="hist-search" placeholder="Chats durchsuchen …">
+      <button type="button" id="histNewBtn" class="btn-new">+ Neu</button>
+    </div>
+    <div id="histList" class="hist-list"></div>
+  </dialog>
+
   <!-- Source Detail Dialog -->
   <dialog id="sourceDialog">
     <div class="dlg-head">
@@ -821,6 +921,7 @@
       getDocs,
       doc,
       setDoc,
+      deleteDoc,
       serverTimestamp,
     } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
 
@@ -852,7 +953,11 @@
     const bootSplash = $('bootSplash');
     const loginScreen = $('loginScreen');
     const loginErr = $('loginErr');
-    const chatSelect = $('chatSelect');
+    const chatPickerBtn = $('chatPickerBtn');
+    const chatPickerLabel = $('chatPickerLabel');
+    const historyDialog = $('historyDialog');
+    const histSearch = $('histSearch');
+    const histList = $('histList');
     const newChatBtn = $('newChatBtn');
     const fastToggle = $('fastToggle');
     const messagesEl = $('messages');
@@ -952,7 +1057,7 @@
         const q = query(
           collection(db, 'norm_chats'),
           orderBy('updatedAt', 'desc'),
-          limit(30)
+          limit(50)
         );
         const snap = await getDocs(q);
         chats = [];
@@ -960,10 +1065,12 @@
           const data = d.data();
           const id = typeof data.id === 'number' ? data.id : parseInt(d.id, 10);
           if (!Number.isFinite(id)) return;
+          const ts = data.updatedAt?.toDate ? data.updatedAt.toDate() : null;
           chats.push({
             id,
             titel: data.titel || 'Normen-Chat',
             nachrichtenJson: data.nachrichtenJson || '[]',
+            updatedAt: ts,
           });
         });
         renderChatSelect();
@@ -972,25 +1079,150 @@
       }
     }
 
-    function renderChatSelect() {
-      chatSelect.innerHTML = '<option value="">Neuer Chat</option>';
-      for (const c of chats) {
-        const opt = document.createElement('option');
-        opt.value = String(c.id);
-        opt.textContent = c.titel.length > 36 ? c.titel.slice(0, 35) + '…' : c.titel;
-        if (c.id === activeChatId) opt.selected = true;
-        chatSelect.appendChild(opt);
+    function formatChatDate(d) {
+      if (!d) return '';
+      try {
+        return d.toLocaleDateString('de-DE', {
+          day: '2-digit',
+          month: '2-digit',
+          year: '2-digit',
+        }) + ' · ' + d.toLocaleTimeString('de-DE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      } catch (_) {
+        return '';
       }
     }
 
-    chatSelect.addEventListener('change', () => {
-      const val = chatSelect.value;
-      if (!val) {
-        startNewChat();
+    function renderChatSelect() {
+      const active = chats.find((c) => c.id === activeChatId);
+      chatPickerLabel.textContent = active ? active.titel : 'Neuer Chat';
+      if (historyDialog.open) renderHistoryList();
+    }
+
+    function renderHistoryList() {
+      const q = (histSearch.value || '').trim().toLowerCase();
+      const filtered = q
+        ? chats.filter((c) => (c.titel || '').toLowerCase().includes(q))
+        : chats;
+      histList.innerHTML = '';
+
+      if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hist-empty';
+        empty.textContent = q ? 'Keine passenden Chats gefunden.' : 'Noch keine gespeicherten Chats.';
+        histList.appendChild(empty);
         return;
       }
-      const found = chats.find((c) => String(c.id) === val);
-      if (found) openChat(found);
+
+      for (const c of filtered) {
+        const row = document.createElement('div');
+        row.className = 'hist-item' + (c.id === activeChatId ? ' active' : '');
+
+        const main = document.createElement('div');
+        main.className = 'hist-item-main';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'hist-item-title';
+        titleEl.textContent = c.titel || 'Normen-Chat';
+        main.appendChild(titleEl);
+        const dateStr = formatChatDate(c.updatedAt);
+        if (dateStr) {
+          const dateEl = document.createElement('div');
+          dateEl.className = 'hist-item-date';
+          dateEl.textContent = dateStr;
+          main.appendChild(dateEl);
+        }
+        main.addEventListener('click', () => {
+          openChat(c);
+          historyDialog.close();
+        });
+        row.appendChild(main);
+
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'hist-act-btn';
+        renameBtn.title = 'Umbenennen';
+        renameBtn.setAttribute('aria-label', 'Chat umbenennen');
+        renameBtn.textContent = '✏️';
+        renameBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await renameChat(c);
+        });
+        row.appendChild(renameBtn);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'hist-act-btn danger';
+        delBtn.title = 'Löschen';
+        delBtn.setAttribute('aria-label', 'Chat löschen');
+        delBtn.textContent = '🗑️';
+        delBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await deleteChat(c);
+        });
+        row.appendChild(delBtn);
+
+        histList.appendChild(row);
+      }
+    }
+
+    async function renameChat(chat) {
+      const neu = window.prompt('Neuer Name für diesen Chat:', chat.titel || '');
+      if (neu === null) return;
+      const trimmed = neu.trim();
+      if (!trimmed || trimmed === chat.titel) return;
+      try {
+        await setDoc(
+          doc(db, 'norm_chats', String(chat.id)),
+          {
+            id: chat.id,
+            titel: trimmed,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        chat.titel = trimmed;
+        chat.updatedAt = new Date();
+        renderChatSelect();
+        renderHistoryList();
+      } catch (err) {
+        showError('Umbenennen fehlgeschlagen: ' + (err.message || err));
+      }
+    }
+
+    async function deleteChat(chat) {
+      const ok = window.confirm(`Chat „${chat.titel || 'Normen-Chat'}“ wirklich endgültig löschen?`);
+      if (!ok) return;
+      try {
+        await deleteDoc(doc(db, 'norm_chats', String(chat.id)));
+        chats = chats.filter((c) => c.id !== chat.id);
+        if (activeChatId === chat.id) {
+          startNewChat();
+        } else {
+          renderChatSelect();
+        }
+        renderHistoryList();
+      } catch (err) {
+        showError('Löschen fehlgeschlagen: ' + (err.message || err));
+      }
+    }
+
+    chatPickerBtn.addEventListener('click', async () => {
+      histSearch.value = '';
+      renderHistoryList();
+      historyDialog.showModal();
+      await loadChatList();
+      renderHistoryList();
+    });
+    $('histClose').addEventListener('click', () => historyDialog.close());
+    historyDialog.addEventListener('click', (e) => {
+      if (e.target === historyDialog) historyDialog.close();
+    });
+    histSearch.addEventListener('input', renderHistoryList);
+    $('histNewBtn').addEventListener('click', () => {
+      startNewChat();
+      historyDialog.close();
     });
 
     function startNewChat() {
@@ -1000,7 +1232,7 @@
       isLoading = false;
       sendBtn.disabled = false;
       clearError();
-      chatSelect.value = '';
+      renderChatSelect();
       renderMessages();
     }
     newChatBtn.addEventListener('click', startNewChat);
@@ -1055,7 +1287,7 @@
         );
         activeChatId = id;
         const existingIdx = chats.findIndex((c) => c.id === id);
-        const entry = { id, titel, nachrichtenJson: jsonStr };
+        const entry = { id, titel, nachrichtenJson: jsonStr, updatedAt: new Date() };
         if (existingIdx >= 0) chats.splice(existingIdx, 1);
         chats.unshift(entry);
         renderChatSelect();
