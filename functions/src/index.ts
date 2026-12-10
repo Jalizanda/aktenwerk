@@ -688,19 +688,54 @@ async function fuehreNormChatAus(
     scoreMap.set(r.id, r.score);
   }
 
+  /**
+   * Quellen-Rangfolge gemäß Sachverständigen-Hierarchie:
+   * 1. Normen (DIN, EN, ISO, VOB, ETA/EAD)              -> +0.10
+   * 2. Richtlinien & Merkblätter (ift, VFF, ZDB, VDI…)  -> +0.06
+   * 3. RAL-Montageleitfaden für Fenster & Haustüren     -> +0.04
+   * 4. Fachbücher / sonstige Literatur                  ->  0.00
+   */
+  const computeSourcePriorityBoost = (nummer: string, titel: string): number => {
+    const combined = `${nummer} ${titel}`.toLowerCase();
+    // 1. Normen (höchste Priorität)
+    if (
+      /\b(din|en|iso|vob|ead|etag|eta|eurocode)\b/.test(combined) &&
+      !/fachbuch|kommentar|handbuch/.test(combined)
+    ) {
+      return 0.1;
+    }
+    // 2. Richtlinien & technische Regeln (vor RAL)
+    if (
+      /\b(richtlinie|richtlinien|merkblatt|merkblätter|ift|vff|zdb|vdi|vde|dvgw|asr|trgs|trbs|fachregel|flachdachrichtlinie|abdichtungsrichtlinie|arbeitsblatt)\b/.test(
+        combined
+      )
+    ) {
+      return 0.06;
+    }
+    // 3. RAL-Montageleitfaden für Fenster & Haustüren
+    if (/\b(ral|montageleitfaden)\b/.test(combined)) {
+      return 0.04;
+    }
+    // 4. Fachbücher, Hersteller-Infos, sonstige Quellen
+    return 0.0;
+  };
+
   const scoredDocs = candidateDocs
     .map((doc) => {
       const d = doc.data();
       const semanticScore = scoreMap.get(doc.id) ?? 0.2;
+      const nummer = (d.nummer as string) ?? "";
+      const titel = (d.titel as string) ?? "";
       const lexicalBoost = computeLexicalBoost(
         combinedSearchQuery,
-        (d.nummer as string) ?? "",
-        (d.titel as string) ?? "",
+        nummer,
+        titel,
         (d.text as string) ?? ""
       );
+      const priorityBoost = computeSourcePriorityBoost(nummer, titel);
       return {
         doc,
-        totalScore: semanticScore + lexicalBoost,
+        totalScore: semanticScore + lexicalBoost + priorityBoost,
       };
     })
     .sort((a, b) => b.totalScore - a.totalScore)
@@ -735,8 +770,14 @@ async function fuehreNormChatAus(
 
   let systemAnweisung =
     "Du bist ein Bauwesen-Sachverständigen-Assistent. Du beantwortest Fragen " +
-    "zu DIN-/EN-/ISO-Normen und VOB auf Basis der untenstehenden Auszüge aus der Normen-Bibliothek " +
+    "zu DIN-/EN-/ISO-Normen, Richtlinien, dem RAL-Montageleitfaden und VOB auf Basis der untenstehenden Auszüge aus der Normen-Bibliothek " +
     "sowie den vom Nutzer bereitgestellten Fotos oder Dokumenten.\n\n" +
+    "VERBINDLICHE QUELLEN-RANGFOLGE (STRENG EINHALTEN):\n" +
+    "Beantworte und begründe jede Frage vorzugsweise in genau dieser Priorität:\n" +
+    "1. **Normen** (DIN, DIN EN, DIN EN ISO, VOB/A/B/C, ETA/EAD) — immer erste Wahl.\n" +
+    "2. **Richtlinien & technische Merkblätter** (z. B. ift-, VFF-, ZDB-, VDI-Richtlinien, Flachdachrichtlinie, ASR, TRGS).\n" +
+    "3. **RAL-Montageleitfaden** („Leitfaden zur Planung und Ausführung der Montage von Fenstern und Haustüren“).\n" +
+    "4. **Erst danach Fachbücher**, Fachliteratur, Herstellerinformationen oder allgemeines Fachwissen — nur ergänzend, wenn in Stufe 1–3 keine passende Aussage vorliegt. Bei Widersprüchen hat immer die höhere Rangstufe Vorrang.\n\n" +
     "WICHTIGE REGELN FÜR FRAGEBÖGEN, MULTIPLE-CHOICE- UND OFFENE FRAGEN:\n" +
     "1. Wenn ein Blatt mit einer oder mehreren Fragen fotografiert oder eingegeben wurde, arbeite JEDE Frage der Reihe nach vollständig ab (keine Frage auslassen!).\n" +
     "2. Bei Multiple-Choice-Fragen: Gib sofort als Kurzantwort die Fragenummer, den/die richtigen Antwortbuchstaben (A, B, C, D...) mit dem Zusatz 'Richtig' und eine ganz kurze Begründung inkl. Quelle an:\n" +
