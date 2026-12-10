@@ -1,0 +1,1537 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content, viewport-fit=cover">
+  <meta name="theme-color" content="#FAFAF7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Aktenwerk Chat">
+  <link rel="apple-touch-icon" href="/icons/Icon-192.png">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <title>Aktenwerk · Normen-Chat</title>
+  <style>
+    :root {
+      --bg: #FAFAF7;
+      --surface: #FFFFFF;
+      --surface-alt: #F3F2EE;
+      --border: #E4E2DC;
+      --text: #111827;
+      --muted: #6B7280;
+      --orange: #F25C1F;
+      --orange-soft: rgba(242, 92, 31, 0.12);
+      --orange-border: rgba(242, 92, 31, 0.35);
+      --danger: #DC2626;
+      --danger-bg: #FEF2F2;
+      --radius: 14px;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+      overflow: hidden;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    /* App Shell */
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      height: 100dvh;
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      background: var(--bg);
+    }
+
+    /* Top Bar */
+    .topbar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: calc(8px + var(--safe-top)) 10px 8px 10px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .chat-select-wrap {
+      position: relative;
+      flex: 0 1 170px;
+      min-width: 110px;
+    }
+
+    .chat-select {
+      width: 100%;
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 26px 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+
+    .chat-select-wrap::after {
+      content: '▾';
+      position: absolute;
+      right: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .btn-new {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--orange-border);
+      background: var(--orange-soft);
+      color: var(--orange);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-new:active { opacity: 0.75; }
+
+    .spacer { flex: 1 1 auto; }
+
+    .fast-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--orange);
+      background: var(--orange-soft);
+      color: var(--orange);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .fast-toggle.off {
+      border-color: var(--border);
+      background: var(--surface-alt);
+      color: var(--muted);
+    }
+    .fast-dot {
+      width: 24px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--orange);
+      position: relative;
+      transition: background 0.15s;
+    }
+    .fast-toggle.off .fast-dot { background: #CBD5E1; }
+    .fast-dot::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.15s;
+    }
+    .fast-toggle.off .fast-dot::after { transform: translateX(-10px); }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+      padding: 0;
+      text-decoration: none;
+    }
+    .icon-btn:active { background: var(--surface-alt); }
+    .icon-btn svg { width: 20px; height: 20px; }
+
+    /* Messages Area */
+    .messages {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 14px 12px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      max-width: 320px;
+      padding: 24px 12px;
+      color: var(--muted);
+    }
+    .empty-state svg { width: 44px; height: 44px; color: #9CA3AF; margin-bottom: 10px; }
+    .empty-state h2 { margin: 0 0 6px; font-size: 16px; color: var(--text); }
+    .empty-state p { margin: 0; font-size: 13.5px; line-height: 1.45; }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 100%;
+    }
+    .msg-row.user { align-items: flex-end; }
+    .msg-row.assistant { align-items: flex-start; }
+
+    .msg-thumbs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: flex-end;
+      max-width: 92%;
+    }
+    .msg-thumbs img {
+      width: 112px;
+      height: 84px;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #eee;
+    }
+    .msg-file-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .bubble {
+      max-width: 92%;
+      padding: 10px 13px;
+      border-radius: 14px;
+      font-size: 15px;
+      line-height: 1.5;
+      word-wrap: break-word;
+      overflow-wrap: anywhere;
+    }
+    .msg-row.user .bubble {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-right-radius: 4px;
+    }
+    .msg-row.assistant .bubble {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-left-radius: 4px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    }
+
+    .bubble p { margin: 0 0 8px; }
+    .bubble p:last-child { margin-bottom: 0; }
+    .bubble ul, .bubble ol { margin: 4px 0 8px; padding-left: 20px; }
+    .bubble li { margin-bottom: 3px; }
+    .bubble h1, .bubble h2, .bubble h3 {
+      margin: 10px 0 4px;
+      font-size: 15.5px;
+      font-weight: 700;
+    }
+    .bubble h1:first-child, .bubble h2:first-child, .bubble h3:first-child { margin-top: 0; }
+    .bubble code {
+      background: var(--surface-alt);
+      padding: 1px 4px;
+      border-radius: 4px;
+      font-size: 13.5px;
+    }
+    .bubble table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 8px 0;
+      font-size: 13px;
+      display: block;
+      overflow-x: auto;
+    }
+    .bubble th, .bubble td {
+      border: 1px solid var(--border);
+      padding: 5px 8px;
+      text-align: left;
+    }
+    .bubble th { background: var(--surface-alt); font-weight: 600; }
+
+    /* Sources */
+    .sources {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-width: 96%;
+    }
+    .source-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .source-chip:active { background: var(--surface-alt); }
+    .source-chip .book { color: var(--orange); }
+    .source-chip .pdf-btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: #FEE2E2;
+      color: #B91C1C;
+      font-size: 10.5px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    /* Typing Indicator */
+    .typing {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .spinner-sm {
+      width: 15px;
+      height: 15px;
+      border: 2px solid rgba(242, 92, 31, 0.2);
+      border-top-color: var(--orange);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Error Banner */
+    .error-banner {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      background: var(--danger-bg);
+      border-top: 1px solid #FECACA;
+      color: var(--danger);
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .error-banner.show { display: flex; }
+    .error-banner span { flex: 1; }
+    .error-banner button {
+      border: none;
+      background: transparent;
+      color: var(--danger);
+      font-size: 18px;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+
+    /* Composer */
+    .composer-wrap {
+      flex: 0 0 auto;
+      padding: 8px 12px calc(12px + var(--safe-bottom)) 12px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+    }
+
+    .draft-attachments {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .draft-attachments:empty { display: none; padding-bottom: 0; }
+
+    .draft-item {
+      position: relative;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px 4px 4px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .draft-item img {
+      width: 38px;
+      height: 38px;
+      object-fit: cover;
+      border-radius: 6px;
+    }
+    .draft-meta {
+      display: flex;
+      flex-direction: column;
+      max-width: 110px;
+    }
+    .draft-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+    }
+    .draft-size { font-size: 10.5px; color: var(--muted); }
+    .draft-remove {
+      border: none;
+      background: #FEE2E2;
+      color: var(--danger);
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .composer-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 10px 6px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.15s;
+    }
+    .composer-box:focus-within { border-color: var(--orange); }
+
+    #promptInput {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 1.4;
+      min-height: 48px;
+      max-height: 180px;
+      padding: 2px 0;
+      overflow-y: auto;
+    }
+    #promptInput::placeholder { color: #9CA3AF; }
+
+    .composer-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .action-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--orange);
+      cursor: pointer;
+    }
+    .action-icon:active { background: var(--orange-soft); }
+    .action-icon svg { width: 22px; height: 22px; }
+
+    .btn-send {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 16px;
+      border-radius: 10px;
+      border: none;
+      background: var(--orange);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-send:active:not(:disabled) { opacity: 0.85; }
+
+    /* Login Overlay */
+    #loginScreen {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 1000;
+    }
+    #loginScreen.show { display: flex; }
+    .login-card {
+      width: 100%;
+      max-width: 360px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px 20px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.06);
+    }
+    .login-card h1 { margin: 0 0 4px; font-size: 20px; }
+    .login-card p { margin: 0 0 18px; font-size: 13.5px; color: var(--muted); }
+    .login-card input {
+      width: 100%;
+      padding: 11px 12px;
+      margin-bottom: 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 16px;
+      background: var(--bg);
+    }
+    .login-card .btn-primary {
+      width: 100%;
+      padding: 11px;
+      border: none;
+      border-radius: 10px;
+      background: var(--orange);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      margin-bottom: 10px;
+    }
+    .login-card .btn-google {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .login-err {
+      color: var(--danger);
+      font-size: 12.5px;
+      margin-top: 10px;
+      min-height: 18px;
+    }
+
+    /* Compact Inline Camera (~20% of screen on iPad/Desktop) */
+    #cameraFloat {
+      position: fixed;
+      right: 16px;
+      bottom: calc(96px + var(--safe-bottom));
+      width: min(320px, 44vw);
+      aspect-ratio: 4 / 3;
+      background: #000;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      border: 2px solid var(--orange);
+      display: none;
+      flex-direction: column;
+      z-index: 900;
+    }
+    #cameraFloat.show { display: flex; }
+    #cameraFloat video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cam-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 8px 10px;
+      background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .cam-btn {
+      border: none;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+      color: #fff;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .cam-shutter {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      border: 3px solid #fff;
+      background: var(--orange);
+      cursor: pointer;
+    }
+
+    /* Source Modal */
+    dialog#sourceDialog {
+      width: min(560px, 92vw);
+      max-height: 80dvh;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 0;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+    }
+    dialog#sourceDialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+    .dlg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .dlg-head h3 { margin: 0; font-size: 15.5px; }
+    .dlg-body {
+      padding: 12px 16px;
+      overflow-y: auto;
+      max-height: 52dvh;
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+    .dlg-snippet {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      white-space: pre-wrap;
+      margin-top: 8px;
+    }
+    .dlg-foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 16px 14px;
+      border-top: 1px solid var(--border);
+    }
+    .dlg-btn {
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      color: var(--text);
+    }
+    .dlg-btn.primary {
+      background: var(--orange);
+      border-color: var(--orange);
+      color: #fff;
+    }
+
+    /* Boot Splash (disappears in < 200ms) */
+    #bootSplash {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 2000;
+      transition: opacity 0.15s;
+    }
+    #bootSplash.hide { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="bootSplash"><div class="spinner-sm" style="width:28px;height:28px;border-width:3px;"></div></div>
+
+  <!-- Login Screen -->
+  <div id="loginScreen">
+    <div class="login-card">
+      <h1>Aktenwerk · Normen-Chat</h1>
+      <p>Bitte melde dich an, um deine Normen-Bibliothek zu durchsuchen.</p>
+      <form id="emailLoginForm">
+        <input type="email" id="loginEmail" placeholder="E-Mail-Adresse" autocomplete="username" required>
+        <input type="password" id="loginPass" placeholder="Passwort" autocomplete="current-password" required>
+        <button type="submit" class="btn-primary">Anmelden</button>
+      </form>
+      <button type="button" id="googleLoginBtn" class="btn-google">Mit Google anmelden</button>
+      <div class="login-err" id="loginErr"></div>
+    </div>
+  </div>
+
+  <!-- Main Chat UI -->
+  <div id="app">
+    <header class="topbar">
+      <div class="chat-select-wrap">
+        <select id="chatSelect" class="chat-select" aria-label="Chat-Verlauf auswählen">
+          <option value="">Neuer Chat</option>
+        </select>
+      </div>
+      <button type="button" id="newChatBtn" class="btn-new" title="Neuen Chat starten">+ Neu</button>
+      <div class="spacer"></div>
+      <button type="button" id="fastToggle" class="fast-toggle" title="FAST-Modus: sehr schnelle, prägnante Antworten">
+        <span>⚡ FAST</span>
+        <span class="fast-dot"></span>
+      </button>
+      <a class="icon-btn" href="https://norm.aktenwerk.app" target="_blank" rel="noopener" title="Normen-Bibliothek öffnen" aria-label="Normen-Bibliothek öffnen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+      </a>
+    </header>
+
+    <main id="messages" class="messages">
+      <div class="empty-state" id="emptyState">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+          <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+        </svg>
+        <h2>Stelle eine Frage zu deinen Normen.</h2>
+        <p>Fotografiere Arbeitsblätter, lade Fotos/PDFs hoch oder stelle direkt eine Fachfrage — die KI durchsucht deine indexierten Normen blitzschnell.</p>
+      </div>
+    </main>
+
+    <div id="errorBanner" class="error-banner" role="alert">
+      <span id="errorText"></span>
+      <button type="button" id="errorClose" aria-label="Schließen">&times;</button>
+    </div>
+
+    <footer class="composer-wrap">
+      <div id="draftAttachments" class="draft-attachments"></div>
+      <div class="composer-box">
+        <textarea
+          id="promptInput"
+          rows="2"
+          placeholder="Frage zur Normen-Bibliothek oder Foto/Dokument …"
+          autocomplete="on"
+          autocorrect="on"
+          spellcheck="true"
+        ></textarea>
+        <div class="composer-actions">
+          <button type="button" id="cameraBtn" class="action-icon" title="Foto direkt scannen (Kamera)" aria-label="Foto aufnehmen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </button>
+          <button type="button" id="uploadBtn" class="action-icon" title="Fotos oder PDFs auswählen" aria-label="Dateien hochladen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+          </button>
+          <button type="button" id="sendBtn" class="btn-send">
+            <span>Senden</span>
+          </button>
+        </div>
+      </div>
+      <!-- Hidden file inputs -->
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none">
+      <input type="file" id="fileInput" accept="image/*,.pdf,.txt" multiple style="display:none">
+    </footer>
+  </div>
+
+  <!-- Compact Floating Camera (~20% screen on iPad/Desktop) -->
+  <div id="cameraFloat">
+    <video id="cameraVideo" autoplay muted playsinline webkit-playsinline></video>
+    <div class="cam-bar">
+      <button type="button" class="cam-btn" id="camFlipBtn">Drehen</button>
+      <button type="button" class="cam-shutter" id="camShutterBtn" aria-label="Foto aufnehmen"></button>
+      <button type="button" class="cam-btn" id="camCloseBtn">Fertig</button>
+    </div>
+  </div>
+
+  <!-- Source Detail Dialog -->
+  <dialog id="sourceDialog">
+    <div class="dlg-head">
+      <h3 id="dlgTitle">Quelle</h3>
+      <button type="button" class="icon-btn" id="dlgClose" aria-label="Schließen">&times;</button>
+    </div>
+    <div class="dlg-body">
+      <div id="dlgSubtitle" style="font-weight:600;color:#4B5563;"></div>
+      <div class="dlg-snippet" id="dlgSnippet"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="dlg-btn" id="dlgCopyBtn">Zitat kopieren</button>
+      <a class="dlg-btn primary" id="dlgPdfBtn" target="_blank" rel="noopener">PDF öffnen</a>
+    </div>
+  </dialog>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js';
+    import {
+      getAuth,
+      onAuthStateChanged,
+      signInWithEmailAndPassword,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithRedirect,
+    } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
+    import {
+      getFirestore,
+      collection,
+      query,
+      orderBy,
+      limit,
+      getDocs,
+      doc,
+      setDoc,
+      serverTimestamp,
+    } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: 'AIzaSyB4GeM05npax3jfOz57qK5k5Czj3eIIPUk',
+      authDomain: 'aktenwerk-88c35.firebaseapp.com',
+      projectId: 'aktenwerk-88c35',
+      storageBucket: 'aktenwerk-88c35.firebasestorage.app',
+      messagingSenderId: '370251812666',
+      appId: '1:370251812666:web:09513da5a7d43f9b508a03',
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // State
+    let currentUser = null;
+    let chats = [];
+    let activeChatId = null;
+    let history = [];
+    let draftAttachments = []; // { dateiname, mimeType, base64Data, sizeBytes }
+    let fastMode = true;
+    let isLoading = false;
+    let reqGeneration = 0;
+
+    // DOM
+    const $ = (id) => document.getElementById(id);
+    const bootSplash = $('bootSplash');
+    const loginScreen = $('loginScreen');
+    const loginErr = $('loginErr');
+    const chatSelect = $('chatSelect');
+    const newChatBtn = $('newChatBtn');
+    const fastToggle = $('fastToggle');
+    const messagesEl = $('messages');
+    const emptyState = $('emptyState');
+    const errorBanner = $('errorBanner');
+    const errorText = $('errorText');
+    const draftEl = $('draftAttachments');
+    const promptInput = $('promptInput');
+    const sendBtn = $('sendBtn');
+    const cameraBtn = $('cameraBtn');
+    const uploadBtn = $('uploadBtn');
+    const cameraInput = $('cameraInput');
+    const fileInput = $('fileInput');
+    const cameraFloat = $('cameraFloat');
+    const cameraVideo = $('cameraVideo');
+    const sourceDialog = $('sourceDialog');
+
+    const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
+    const isIPad = /iPad/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+    // Hide boot splash immediately
+    requestAnimationFrame(() => bootSplash.classList.add('hide'));
+
+    // Error Banner
+    function showError(msg) {
+      errorText.textContent = msg;
+      errorBanner.classList.add('show');
+    }
+    function clearError() {
+      errorBanner.classList.remove('show');
+    }
+    $('errorClose').addEventListener('click', clearError);
+
+    // Auto-resize textarea
+    function autoResizeInput() {
+      promptInput.style.height = 'auto';
+      promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
+    }
+    promptInput.addEventListener('input', autoResizeInput);
+    promptInput.addEventListener('keydown', (e) => {
+      // Desktop: Enter sends, Shift+Enter newline; Touch: Enter newline
+      if (e.key === 'Enter' && !e.shiftKey && !isIPhone && !isIPad) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    // FAST Toggle
+    fastToggle.addEventListener('click', () => {
+      fastMode = !fastMode;
+      fastToggle.classList.toggle('off', !fastMode);
+    });
+
+    // Auth
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user;
+      if (user) {
+        loginScreen.classList.remove('show');
+        loadChatList();
+      } else {
+        loginScreen.classList.add('show');
+      }
+    });
+
+    $('emailLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      loginErr.textContent = '';
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          $('loginEmail').value.trim(),
+          $('loginPass').value
+        );
+      } catch (err) {
+        loginErr.textContent = 'Anmeldung fehlgeschlagen: ' + (err.message || err);
+      }
+    });
+
+    $('googleLoginBtn').addEventListener('click', async () => {
+      loginErr.textContent = '';
+      const provider = new GoogleAuthProvider();
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') {
+          await signInWithRedirect(auth, provider);
+        } else {
+          loginErr.textContent = 'Google-Anmeldung fehlgeschlagen: ' + (err.message || err);
+        }
+      }
+    });
+
+    // Firestore Chat History (same `norm_chats` collection as Aktenwerk)
+    async function loadChatList() {
+      try {
+        const q = query(
+          collection(db, 'norm_chats'),
+          orderBy('updatedAt', 'desc'),
+          limit(30)
+        );
+        const snap = await getDocs(q);
+        chats = [];
+        snap.forEach((d) => {
+          const data = d.data();
+          const id = typeof data.id === 'number' ? data.id : parseInt(d.id, 10);
+          if (!Number.isFinite(id)) return;
+          chats.push({
+            id,
+            titel: data.titel || 'Normen-Chat',
+            nachrichtenJson: data.nachrichtenJson || '[]',
+          });
+        });
+        renderChatSelect();
+      } catch (err) {
+        // Offline / non-blocking
+      }
+    }
+
+    function renderChatSelect() {
+      chatSelect.innerHTML = '<option value="">Neuer Chat</option>';
+      for (const c of chats) {
+        const opt = document.createElement('option');
+        opt.value = String(c.id);
+        opt.textContent = c.titel.length > 36 ? c.titel.slice(0, 35) + '…' : c.titel;
+        if (c.id === activeChatId) opt.selected = true;
+        chatSelect.appendChild(opt);
+      }
+    }
+
+    chatSelect.addEventListener('change', () => {
+      const val = chatSelect.value;
+      if (!val) {
+        startNewChat();
+        return;
+      }
+      const found = chats.find((c) => String(c.id) === val);
+      if (found) openChat(found);
+    });
+
+    function startNewChat() {
+      reqGeneration++;
+      activeChatId = null;
+      history = [];
+      isLoading = false;
+      sendBtn.disabled = false;
+      clearError();
+      chatSelect.value = '';
+      renderMessages();
+    }
+    newChatBtn.addEventListener('click', startNewChat);
+
+    function openChat(chat) {
+      reqGeneration++;
+      activeChatId = chat.id;
+      isLoading = false;
+      sendBtn.disabled = false;
+      clearError();
+      try {
+        const parsed = JSON.parse(chat.nachrichtenJson || '[]');
+        history = Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        history = [];
+      }
+      renderChatSelect();
+      renderMessages();
+    }
+
+    async function saveChatToFirestore() {
+      try {
+        const id = activeChatId || Date.now();
+        const firstUser = history.find((m) => m.rolle === 'user' && (m.text || '').trim());
+        const rawTitle = (firstUser?.text || 'Normen-Chat').trim();
+        const titel = rawTitle.length > 80 ? rawTitle.slice(0, 77) + '…' : rawTitle;
+
+        // Avoid exceeding Firestore's 1 MiB doc limit when saving chats with many photos
+        let toSave = history;
+        let jsonStr = JSON.stringify(toSave);
+        if (jsonStr.length > 750000) {
+          toSave = history.map((m) => ({
+            ...m,
+            anhaenge: (m.anhaenge || []).map((a) => ({
+              dateiname: a.dateiname,
+              mimeType: a.mimeType,
+              base64Data: '',
+            })),
+          }));
+          jsonStr = JSON.stringify(toSave);
+        }
+
+        await setDoc(
+          doc(db, 'norm_chats', String(id)),
+          {
+            id,
+            titel,
+            nachrichtenJson: jsonStr,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        activeChatId = id;
+        const existingIdx = chats.findIndex((c) => c.id === id);
+        const entry = { id, titel, nachrichtenJson: jsonStr };
+        if (existingIdx >= 0) chats.splice(existingIdx, 1);
+        chats.unshift(entry);
+        renderChatSelect();
+      } catch (_) {
+        // Best effort
+      }
+    }
+
+    // Image Compression (HTML5 Canvas: max 1600px, JPEG 82% -> ~200-350 KB, crisp text!)
+    async function compressImageFile(file, maxDim = 1600, quality = 0.82) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const longest = Math.max(img.naturalWidth, img.naturalHeight);
+            const scale = longest > maxDim ? maxDim / longest : 1;
+            const w = Math.max(1, Math.round(img.naturalWidth * scale));
+            const h = Math.max(1, Math.round(img.naturalHeight * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            const b64 = dataUrl.split(',')[1] || '';
+            const bytesApprox = Math.round((b64.length * 3) / 4);
+            URL.revokeObjectURL(url);
+            resolve({
+              dateiname: file.name || 'Foto.jpg',
+              mimeType: 'image/jpeg',
+              base64Data: b64,
+              sizeBytes: bytesApprox,
+            });
+          } catch (_) {
+            URL.revokeObjectURL(url);
+            readRawFile(file).then(resolve);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          readRawFile(file).then(resolve);
+        };
+        img.src = url;
+      });
+    }
+
+    function readRawFile(file) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const b64 = result.includes(',') ? result.split(',')[1] : result;
+          resolve({
+            dateiname: file.name || 'Datei',
+            mimeType: file.type || 'application/octet-stream',
+            base64Data: b64,
+            sizeBytes: file.size || Math.round((b64.length * 3) / 4),
+          });
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleSelectedFiles(fileList) {
+      if (!fileList || !fileList.length) return;
+      clearError();
+      for (const file of fileList) {
+        const isImg =
+          (file.type && file.type.startsWith('image/')) ||
+          /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || '');
+        const item = isImg
+          ? await compressImageFile(file, 1600, 0.82)
+          : await readRawFile(file);
+        draftAttachments.push(item);
+      }
+      renderDraftAttachments();
+    }
+
+    function formatSize(bytes) {
+      if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function renderDraftAttachments() {
+      draftEl.innerHTML = '';
+      draftAttachments.forEach((a, idx) => {
+        const div = document.createElement('div');
+        div.className = 'draft-item';
+        if (a.mimeType.startsWith('image/') && a.base64Data) {
+          const img = document.createElement('img');
+          img.src = `data:${a.mimeType};base64,${a.base64Data}`;
+          img.alt = a.dateiname;
+          div.appendChild(img);
+        }
+        const meta = document.createElement('div');
+        meta.className = 'draft-meta';
+        meta.innerHTML = `<span class="draft-name"></span><span class="draft-size">${formatSize(a.sizeBytes || 0)}</span>`;
+        meta.querySelector('.draft-name').textContent = a.dateiname;
+        div.appendChild(meta);
+
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'draft-remove';
+        rm.textContent = '×';
+        rm.addEventListener('click', () => {
+          draftAttachments.splice(idx, 1);
+          renderDraftAttachments();
+        });
+        div.appendChild(rm);
+        draftEl.appendChild(div);
+      });
+    }
+
+    // Upload & Camera buttons
+    uploadBtn.addEventListener('click', () => {
+      fileInput.value = '';
+      fileInput.click();
+    });
+    fileInput.addEventListener('change', () => handleSelectedFiles(fileInput.files));
+    cameraInput.addEventListener('change', () => handleSelectedFiles(cameraInput.files));
+
+    // Compact Inline Camera (~20% on iPad/Desktop; direct fast system camera on iPhone)
+    let camStream = null;
+    let camFacing = 'environment';
+
+    async function openInlineCamera() {
+      if (!navigator.mediaDevices?.getUserMedia || isIPhone) {
+        cameraInput.value = '';
+        cameraInput.click();
+        return;
+      }
+      try {
+        stopInlineCamera();
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: camFacing }, width: { ideal: 1600 }, height: { ideal: 1200 } },
+          audio: false,
+        });
+        cameraVideo.srcObject = camStream;
+        await cameraVideo.play();
+        cameraFloat.classList.add('show');
+      } catch (_) {
+        cameraInput.value = '';
+        cameraInput.click();
+      }
+    }
+
+    function stopInlineCamera() {
+      if (camStream) {
+        camStream.getTracks().forEach((t) => t.stop());
+        camStream = null;
+      }
+      cameraVideo.srcObject = null;
+      cameraFloat.classList.remove('show');
+    }
+
+    cameraBtn.addEventListener('click', openInlineCamera);
+    $('camCloseBtn').addEventListener('click', stopInlineCamera);
+    $('camFlipBtn').addEventListener('click', () => {
+      camFacing = camFacing === 'environment' ? 'user' : 'environment';
+      openInlineCamera();
+    });
+    $('camShutterBtn').addEventListener('click', () => {
+      const vw = cameraVideo.videoWidth;
+      const vh = cameraVideo.videoHeight;
+      if (!vw || !vh) return;
+      const scale = Math.max(vw, vh) > 1600 ? 1600 / Math.max(vw, vh) : 1;
+      const w = Math.round(vw * scale);
+      const h = Math.round(vh * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(cameraVideo, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const b64 = dataUrl.split(',')[1] || '';
+      draftAttachments.push({
+        dateiname: `Scan_${draftAttachments.length + 1}.jpg`,
+        mimeType: 'image/jpeg',
+        base64Data: b64,
+        sizeBytes: Math.round((b64.length * 3) / 4),
+      });
+      renderDraftAttachments();
+    });
+
+    // Safe lightweight Markdown renderer
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderMarkdown(md) {
+      const lines = escapeHtml(md).split('\n');
+      let html = '';
+      let inUl = false;
+      let inOl = false;
+      const closeLists = () => {
+        if (inUl) { html += '</ul>'; inUl = false; }
+        if (inOl) { html += '</ol>'; inOl = false; }
+      };
+      const inline = (s) =>
+        s
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed) {
+          closeLists();
+          continue;
+        }
+        const hMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+        if (hMatch) {
+          closeLists();
+          const lvl = hMatch[1].length;
+          html += `<h${lvl}>${inline(hMatch[2])}</h${lvl}>`;
+          continue;
+        }
+        const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+        if (ulMatch) {
+          if (inOl) { html += '</ol>'; inOl = false; }
+          if (!inUl) { html += '<ul>'; inUl = true; }
+          html += `<li>${inline(ulMatch[1])}</li>`;
+          continue;
+        }
+        const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+        if (olMatch) {
+          if (inUl) { html += '</ul>'; inUl = false; }
+          if (!inOl) { html += '<ol>'; inOl = true; }
+          html += `<li>${inline(olMatch[1])}</li>`;
+          continue;
+        }
+        closeLists();
+        html += `<p>${inline(trimmed)}</p>`;
+      }
+      closeLists();
+      return html;
+    }
+
+    // Render Messages
+    function renderMessages() {
+      messagesEl.innerHTML = '';
+      if (!history.length && !isLoading) {
+        messagesEl.appendChild(emptyState);
+        return;
+      }
+
+      for (const m of history) {
+        const row = document.createElement('div');
+        row.className = 'msg-row ' + (m.rolle === 'user' ? 'user' : 'assistant');
+
+        if (m.anhaenge && m.anhaenge.length) {
+          const thumbs = document.createElement('div');
+          thumbs.className = 'msg-thumbs';
+          for (const a of m.anhaenge) {
+            if (a.mimeType?.startsWith('image/') && a.base64Data) {
+              const img = document.createElement('img');
+              img.src = `data:${a.mimeType};base64,${a.base64Data}`;
+              img.alt = a.dateiname || 'Foto';
+              thumbs.appendChild(img);
+            } else {
+              const pill = document.createElement('span');
+              pill.className = 'msg-file-pill';
+              pill.textContent = '📎 ' + (a.dateiname || 'Anhang');
+              thumbs.appendChild(pill);
+            }
+          }
+          row.appendChild(thumbs);
+        }
+
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        if (m.rolle === 'user') {
+          bubble.textContent = m.text || '';
+        } else {
+          bubble.innerHTML = renderMarkdown(m.text || '');
+        }
+        row.appendChild(bubble);
+
+        if (m.quellen && m.quellen.length) {
+          const srcWrap = document.createElement('div');
+          srcWrap.className = 'sources';
+          for (const q of m.quellen) {
+            const chip = document.createElement('div');
+            chip.className = 'source-chip';
+            const label = `${q.nummer || 'Norm'}${q.page ? ' · S. ' + q.page : ''}`;
+            chip.innerHTML = `<span class="book">📖</span><span></span>`;
+            chip.querySelector('span:last-child').textContent = label;
+            chip.addEventListener('click', () => openSourceDialog(q));
+
+            if (q.storageUrl) {
+              const pdfLink = document.createElement('a');
+              pdfLink.className = 'pdf-btn';
+              pdfLink.textContent = 'PDF';
+              pdfLink.href = `${q.storageUrl}${q.page ? '#page=' + q.page : ''}`;
+              pdfLink.target = '_blank';
+              pdfLink.rel = 'noopener';
+              pdfLink.addEventListener('click', (e) => e.stopPropagation());
+              chip.appendChild(pdfLink);
+            }
+            srcWrap.appendChild(chip);
+          }
+          row.appendChild(srcWrap);
+        }
+
+        messagesEl.appendChild(row);
+      }
+
+      if (isLoading) {
+        const loader = document.createElement('div');
+        loader.className = 'msg-row assistant';
+        loader.innerHTML = `<div class="typing"><div class="spinner-sm"></div><span>Normen-Datenbank wird durchsucht …</span></div>`;
+        messagesEl.appendChild(loader);
+      }
+
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    // Source Dialog
+    let currentSource = null;
+    function openSourceDialog(q) {
+      currentSource = q;
+      $('dlgTitle').textContent = `${q.nummer || 'Norm'}${q.page ? ' · Seite ' + q.page : ''}`;
+      $('dlgSubtitle').textContent = q.titel || '';
+      $('dlgSnippet').textContent = (q.snippet || '').trim() || '(Kein Textauszug verfügbar)';
+      const pdfBtn = $('dlgPdfBtn');
+      if (q.storageUrl) {
+        pdfBtn.style.display = '';
+        pdfBtn.href = `${q.storageUrl}${q.page ? '#page=' + q.page : ''}`;
+        pdfBtn.textContent = q.page ? `PDF auf S. ${q.page} öffnen` : 'PDF öffnen';
+      } else {
+        pdfBtn.style.display = 'none';
+      }
+      sourceDialog.showModal();
+    }
+    $('dlgClose').addEventListener('click', () => sourceDialog.close());
+    sourceDialog.addEventListener('click', (e) => {
+      if (e.target === sourceDialog) sourceDialog.close();
+    });
+    $('dlgCopyBtn').addEventListener('click', async () => {
+      if (!currentSource) return;
+      const txt = `[${currentSource.nummer} · S. ${currentSource.page}]\n${(currentSource.snippet || '').trim()}`;
+      try {
+        await navigator.clipboard.writeText(txt);
+        $('dlgCopyBtn').textContent = 'Kopiert ✓';
+        setTimeout(() => { $('dlgCopyBtn').textContent = 'Zitat kopieren'; }, 1500);
+      } catch (_) {}
+    });
+
+    // Send Message to /api/normChat
+    async function sendMessage() {
+      const text = promptInput.value.trim();
+      if ((!text && !draftAttachments.length) || isLoading) return;
+      if (!currentUser) {
+        loginScreen.classList.add('show');
+        return;
+      }
+
+      clearError();
+      stopInlineCamera();
+
+      const attachments = draftAttachments.slice();
+      const generation = ++reqGeneration;
+
+      promptInput.value = '';
+      autoResizeInput();
+      draftAttachments = [];
+      renderDraftAttachments();
+
+      const displayLabel = text || (
+        attachments.length === 1
+          ? `Anhang: ${attachments[0].dateiname}`
+          : `${attachments.length} Anhänge gesendet`
+      );
+
+      history.push({
+        rolle: 'user',
+        text: displayLabel,
+        anhaenge: attachments,
+        zeit: new Date().toISOString(),
+      });
+
+      isLoading = true;
+      sendBtn.disabled = true;
+      renderMessages();
+
+      try {
+        const idToken = await currentUser.getIdToken();
+        const frageText = text || (
+          'Beantworte alle Fragen auf dem angehängten Blatt/Foto kurz und präzise ' +
+          '(bei Multiple-Choice: Frage Nr. + Antwort A, B, C... Richtig + kurze Begründung; ' +
+          'bei offenen Fragen: Frage Nr. + kurze, präzise Antwort auf den Punkt). ' +
+          'Falls kein Fragebogen vorliegt, analysiere das Foto/Dokument fachlich.'
+        );
+
+        const payloadObj = {
+          frage: frageText,
+          historie: history.slice(0, -1).map((m) => ({ rolle: m.rolle, text: m.text })),
+          fastMode,
+        };
+        if (attachments.length) {
+          payloadObj.anhaenge = attachments.map((a) => ({
+            dateiname: a.dateiname,
+            mimeType: a.mimeType,
+            base64Data: a.base64Data,
+          }));
+        }
+
+        const bodyStr = JSON.stringify(payloadObj);
+        const bodyBytes = new Blob([bodyStr]).size;
+        if (bodyBytes > 9 * 1024 * 1024) {
+          throw new Error(
+            `Die Anhänge sind zusammen zu groß (${(bodyBytes / (1024 * 1024)).toFixed(1)} MB, max. 9 MB). Bitte sende weniger Dateien auf einmal.`
+          );
+        }
+
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 90000);
+
+        let res;
+        try {
+          res = await fetch('/api/normChat', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: bodyStr,
+            signal: ctrl.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (!res.ok) {
+          const errBody = await res.text();
+          throw new Error(`Server-Fehler (${res.status}): ${errBody}`);
+        }
+
+        const data = await res.json();
+        if (generation !== reqGeneration) return;
+
+        history.push({
+          rolle: 'assistant',
+          text: data.antwort || '',
+          quellen: Array.isArray(data.quellen) ? data.quellen : [],
+          zeit: new Date().toISOString(),
+        });
+
+        saveChatToFirestore();
+      } catch (err) {
+        if (generation === reqGeneration) {
+          if (err.name === 'AbortError') {
+            showError('Zeitüberschreitung beim Senden (über 90 s). Bitte versuche es mit weniger Anhängen erneut.');
+          } else if (String(err.message || err).includes('Load failed') || String(err.message || err).includes('Failed to fetch')) {
+            showError('Verbindung beim Senden unterbrochen (z. B. Netzwechsel oder Display gesperrt). Bitte erneut senden.');
+          } else {
+            showError(err.message || String(err));
+          }
+        }
+      } finally {
+        if (generation === reqGeneration) {
+          isLoading = false;
+          sendBtn.disabled = false;
+          renderMessages();
+        }
+      }
+    }
+
+    sendBtn.addEventListener('click', sendMessage);
+  </script>
+</body>
+</html>

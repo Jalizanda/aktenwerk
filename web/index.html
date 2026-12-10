@@ -1,6 +1,17 @@
 <!DOCTYPE html>
 <html lang="de">
 <head>
+  <script>
+    // Ultra-schnelle, federleichte Web-Oberfläche für chat.aktenwerk.app (< 30 KB
+    // statt 21 MB Flutter-Web-Bundle). Mit ?flutter=1 lässt sich jederzeit die
+    // klassische Flutter-Ansicht erzwingen.
+    if (
+      location.hostname === 'chat.aktenwerk.app' &&
+      !location.search.includes('flutter=1')
+    ) {
+      location.replace('/chat.html' + location.search + location.hash);
+    }
+  </script>
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
