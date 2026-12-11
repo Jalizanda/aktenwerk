@@ -787,7 +787,8 @@ async function fuehreNormChatAus(
     "   Format: **Frage <Nr.>:** <Kurze, präzise Antwort auf den Punkt> [Norm · S. Seite]\n" +
     "4. Zitiere bei jedem Punkt die exakte Quelle in eckigen Klammern exakt wie in der Überschrift angegeben: [Norm · S. Seite].\n" +
     "5. Falls der Nutzer ein Baustellenfoto/Bauteil ohne Fragebogen geschickt hat, analysiere es präzise anhand der Normen mit Quellenangabe [Norm · S. Seite].\n" +
-    "6. Wenn für eine einzelne Teilfrage auf einem Fragebogen kein direkter Norm-Auszug vorliegt, beantworte auch diese Frage kurz und fachlich korrekt nach geltendem DIN-/VOB-Fachwissen.";
+    "6. Wenn für eine einzelne Teilfrage auf einem Fragebogen kein direkter Norm-Auszug vorliegt, beantworte auch diese Frage kurz und fachlich korrekt nach geltendem DIN-/VOB-Fachwissen.\n" +
+    "7. FORMATIERUNG: Verwende NIEMALS LaTeX-Code (kein $...$, kein \\ge, \\le, ^\\circ, \\text{...}, \\,). Schreibe Einheiten, Werte und Vergleiche immer als normalen Text mit Unicode-Zeichen (z. B. ≥ 1.000 °C, < 1.000 °C, ≤ 3 mm, ± 0,5 mm, µm, m², N/mm²).";
 
   if (fastMode) {
     systemAnweisung +=

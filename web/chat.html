@@ -1491,8 +1491,43 @@
         .replace(/"/g, '&quot;');
     }
 
+    // Clean LaTeX inline formulas (e.g. $\ge 1\,000\text{ }^\circ\text{C}$) into readable Unicode
+    function cleanLatexToUnicode(text) {
+      return String(text || '').replace(/\$([^$\n]+)\$/g, (_, expr) => {
+        let s = expr;
+        s = s.replace(/\\text\{([^}]*)\}/g, '$1');
+        s = s.replace(/\\mathrm\{([^}]*)\}/g, '$1');
+        s = s.replace(/\\operatorname\{([^}]*)\}/g, '$1');
+        s = s.replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '$1/$2');
+        s = s.replace(/\\ge(?:q)?\b/g, '≥');
+        s = s.replace(/\\le(?:q)?\b/g, '≤');
+        s = s.replace(/\\neq?\b/g, '≠');
+        s = s.replace(/\\approx\b/g, '≈');
+        s = s.replace(/\\pm\b/g, '±');
+        s = s.replace(/\\times\b/g, '×');
+        s = s.replace(/\\cdot\b/g, '·');
+        s = s.replace(/\\mu\b/g, 'µ');
+        s = s.replace(/\\alpha\b/g, 'α');
+        s = s.replace(/\\beta\b/g, 'β');
+        s = s.replace(/\\gamma\b/g, 'γ');
+        s = s.replace(/\\Delta\b/g, 'Δ');
+        s = s.replace(/\\lambda\b/g, 'λ');
+        s = s.replace(/\\sigma\b/g, 'σ');
+        s = s.replace(/\\tau\b/g, 'τ');
+        s = s.replace(/\\phi\b/g, 'φ');
+        s = s.replace(/\\rightarrow|\\to\b/g, '→');
+        s = s.replace(/\^\{\\circ\}|\^\\circ|\\circ/g, '°');
+        s = s.replace(/\^\{?2\}?/g, '²');
+        s = s.replace(/\^\{?3\}?/g, '³');
+        s = s.replace(/\\[,;:!]/g, ' ');
+        s = s.replace(/\\quad|\\qquad/g, ' ');
+        s = s.replace(/[{}]/g, '');
+        return s.replace(/\s+/g, ' ').trim();
+      });
+    }
+
     function renderMarkdown(md) {
-      const lines = escapeHtml(md).split('\n');
+      const lines = escapeHtml(cleanLatexToUnicode(md)).split('\n');
       let html = '';
       let inUl = false;
       let inOl = false;
