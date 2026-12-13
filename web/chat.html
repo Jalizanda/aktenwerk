@@ -303,6 +303,18 @@
       justify-content: flex-end;
       max-width: 92%;
     }
+    .msg-thumb-btn {
+      padding: 0;
+      border: none;
+      background: transparent;
+      border-radius: 10px;
+      cursor: zoom-in;
+      display: inline-flex;
+      overflow: hidden;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .msg-thumb-btn:active { transform: scale(0.97); }
+    .msg-thumb-btn:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
     .msg-thumbs img {
       width: 112px;
       height: 84px;
@@ -310,6 +322,7 @@
       border-radius: 10px;
       border: 1px solid var(--border);
       background: #eee;
+      display: block;
     }
     .msg-file-pill {
       display: inline-flex;
@@ -708,6 +721,62 @@
       cursor: pointer;
     }
 
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    /* Image Lightbox Modal */
+    dialog#imageDialog {
+      width: min(920px, 96vw);
+      max-height: 92dvh;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 0;
+      background: var(--surface);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+    }
+    dialog#imageDialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    dialog#imageDialog::backdrop {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(3px);
+    }
+    .img-dlg-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      background: #111827;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      padding: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .img-dlg-body img {
+      max-width: 100%;
+      max-height: 76dvh;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 6px;
+      display: block;
+    }
+    .img-dlg-body img.zoomed {
+      max-width: none;
+      max-height: none;
+      cursor: zoom-out;
+    }
+    .img-dlg-body img:not(.zoomed) {
+      cursor: zoom-in;
+    }
+
     /* Source Modal */
     dialog#sourceDialog {
       width: min(560px, 92vw);
@@ -893,6 +962,21 @@
     <div id="histList" class="hist-list"></div>
   </dialog>
 
+  <!-- Image Lightbox Dialog -->
+  <dialog id="imageDialog" closedby="any" aria-labelledby="imgDlgTitle">
+    <div class="dlg-head">
+      <h1 id="imgDlgTitle" style="margin:0;font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Foto</h1>
+      <button type="button" class="icon-btn" id="imgDlgClose" aria-label="Foto schließen" autofocus>&times;</button>
+    </div>
+    <div class="img-dlg-body">
+      <img id="imgDlgPreview" src="" alt="Foto-Vorschau">
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="dlg-btn" id="imgDlgZoomBtn">Vergrößern</button>
+      <a class="dlg-btn primary" id="imgDlgDownloadBtn" download="Foto.jpg" target="_blank" rel="noopener">Öffnen / Speichern</a>
+    </div>
+  </dialog>
+
   <!-- Source Detail Dialog -->
   <dialog id="sourceDialog">
     <div class="dlg-head">
@@ -926,11 +1010,18 @@
       orderBy,
       limit,
       getDocs,
+      getDoc,
       doc,
       setDoc,
       deleteDoc,
       serverTimestamp,
     } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
+    import {
+      getStorage,
+      ref as storageRef,
+      uploadBytes,
+      getDownloadURL,
+    } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-storage.js';
 
     const firebaseConfig = {
       apiKey: 'AIzaSyB4GeM05npax3jfOz57qK5k5Czj3eIIPUk',
@@ -944,9 +1035,11 @@
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
+    const storage = getStorage(app);
 
     // State
     let currentUser = null;
+    let userOrgId = '9nqw2lD3tKwI4cWYD1S9';
     let chats = [];
     let activeChatId = null;
     let history = [];
@@ -981,6 +1074,11 @@
     const cameraFloat = $('cameraFloat');
     const cameraVideo = $('cameraVideo');
     const sourceDialog = $('sourceDialog');
+    const imageDialog = $('imageDialog');
+    const imgDlgPreview = $('imgDlgPreview');
+    const imgDlgTitle = $('imgDlgTitle');
+    const imgDlgZoomBtn = $('imgDlgZoomBtn');
+    const imgDlgDownloadBtn = $('imgDlgDownloadBtn');
 
     const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
     const isIPad = /iPad/i.test(navigator.userAgent) ||
@@ -1024,11 +1122,23 @@
       currentUser = user;
       if (user) {
         loginScreen.classList.remove('show');
+        loadUserOrgId(user.uid);
         loadChatList();
       } else {
         loginScreen.classList.add('show');
       }
     });
+
+    async function loadUserOrgId(uid) {
+      try {
+        const snap = await getDoc(doc(db, 'users', uid));
+        const data = snap.exists() ? snap.data() : null;
+        const orgId = data?.activeOrgId || data?.defaultOrgId || (Array.isArray(data?.orgIds) ? data.orgIds[0] : null);
+        if (orgId && typeof orgId === 'string') userOrgId = orgId;
+      } catch (_) {
+        // Keep default orgId
+      }
+    }
 
     $('emailLoginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1260,6 +1370,29 @@
       renderMessages();
     }
 
+    function base64ToBlob(b64, mimeType) {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+    }
+
+    async function ensureAttachmentUploaded(chatId, att) {
+      if (att.storageUrl || !att.base64Data || !currentUser) return;
+      try {
+        const safeName = (att.dateiname || 'Foto.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+        const path = `organizations/${userOrgId}/norm_chat_attachments/${chatId}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${safeName}`;
+        const fileRef = storageRef(storage, path);
+        const blob = base64ToBlob(att.base64Data, att.mimeType);
+        await uploadBytes(fileRef, blob, { contentType: att.mimeType || 'image/jpeg' });
+        att.storageUrl = await getDownloadURL(fileRef);
+        att.storagePath = path;
+      } catch (_) {
+        // Fallback: keep base64Data locally if Storage upload is unavailable
+      }
+    }
+
     async function saveChatToFirestore() {
       try {
         const id = activeChatId || Date.now();
@@ -1267,15 +1400,46 @@
         const rawTitle = (firstUser?.text || 'Normen-Chat').trim();
         const titel = rawTitle.length > 80 ? rawTitle.slice(0, 77) + '…' : rawTitle;
 
-        // Avoid exceeding Firestore's 1 MiB doc limit when saving chats with many photos
-        let toSave = history;
+        // Upload any new attachments to Firebase Storage so chats with many photos
+        // stay lightweight and photos remain permanently viewable in previous chats.
+        const uploadJobs = [];
+        for (const m of history) {
+          for (const a of m.anhaenge || []) {
+            if (!a.storageUrl && a.base64Data) {
+              uploadJobs.push(ensureAttachmentUploaded(id, a));
+            }
+          }
+        }
+        if (uploadJobs.length) {
+          await Promise.all(uploadJobs);
+        }
+
+        // Strip inline base64Data for attachments that are safely stored in Storage
+        let toSave = history.map((m) => ({
+          ...m,
+          anhaenge: (m.anhaenge || []).map((a) => {
+            if (a.storageUrl) {
+              return {
+                dateiname: a.dateiname,
+                mimeType: a.mimeType,
+                storageUrl: a.storageUrl,
+                storagePath: a.storagePath || '',
+                base64Data: '',
+              };
+            }
+            return a;
+          }),
+        }));
+
+        // Last-resort safeguard if Storage was unreachable and doc still exceeds 750 KB
         let jsonStr = JSON.stringify(toSave);
         if (jsonStr.length > 750000) {
-          toSave = history.map((m) => ({
+          toSave = toSave.map((m) => ({
             ...m,
             anhaenge: (m.anhaenge || []).map((a) => ({
               dateiname: a.dateiname,
               mimeType: a.mimeType,
+              storageUrl: a.storageUrl || '',
               base64Data: '',
             })),
           }));
@@ -1387,9 +1551,12 @@
         const div = document.createElement('div');
         div.className = 'draft-item';
         if (a.mimeType.startsWith('image/') && a.base64Data) {
+          const src = `data:${a.mimeType};base64,${a.base64Data}`;
           const img = document.createElement('img');
-          img.src = `data:${a.mimeType};base64,${a.base64Data}`;
+          img.src = src;
           img.alt = a.dateiname;
+          img.style.cursor = 'zoom-in';
+          img.addEventListener('click', () => openImageDialog(src, a.dateiname));
           div.appendChild(img);
         }
         const meta = document.createElement('div');
@@ -1592,14 +1759,33 @@
           const thumbs = document.createElement('div');
           thumbs.className = 'msg-thumbs';
           for (const a of m.anhaenge) {
-            if (a.mimeType?.startsWith('image/') && a.base64Data) {
+            const imgSrc = a.storageUrl || (a.base64Data ? `data:${a.mimeType || 'image/jpeg'};base64,${a.base64Data}` : '');
+            if (a.mimeType?.startsWith('image/') && imgSrc) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'msg-thumb-btn';
+              btn.title = `${a.dateiname || 'Foto'} vergrößern`;
+              btn.setAttribute('aria-label', `${a.dateiname || 'Foto'} in Vollansicht öffnen`);
               const img = document.createElement('img');
-              img.src = `data:${a.mimeType};base64,${a.base64Data}`;
+              img.src = imgSrc;
               img.alt = a.dateiname || 'Foto';
-              thumbs.appendChild(img);
+              img.loading = 'lazy';
+              btn.appendChild(img);
+              btn.addEventListener('click', () => openImageDialog(imgSrc, a.dateiname || 'Foto'));
+              thumbs.appendChild(btn);
+            } else if (a.storageUrl) {
+              const link = document.createElement('a');
+              link.className = 'msg-file-pill';
+              link.href = a.storageUrl;
+              link.target = '_blank';
+              link.rel = 'noopener';
+              link.style.textDecoration = 'none';
+              link.textContent = '📎 ' + (a.dateiname || 'Anhang');
+              thumbs.appendChild(link);
             } else {
               const pill = document.createElement('span');
               pill.className = 'msg-file-pill';
+              pill.title = 'Bilddaten wurden in diesem älteren Chat nicht gespeichert';
               pill.textContent = '📎 ' + (a.dateiname || 'Anhang');
               thumbs.appendChild(pill);
             }
@@ -1653,6 +1839,40 @@
       }
 
       messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    // Image Lightbox Dialog
+    function openImageDialog(src, filename) {
+      if (!src) return;
+      imgDlgTitle.textContent = filename || 'Foto';
+      imgDlgPreview.src = src;
+      imgDlgPreview.alt = filename || 'Foto-Vorschau';
+      imgDlgPreview.classList.remove('zoomed');
+      imgDlgZoomBtn.textContent = 'Vergrößern';
+      imgDlgDownloadBtn.href = src;
+      imgDlgDownloadBtn.download = filename || 'Foto.jpg';
+      imageDialog.showModal();
+    }
+    $('imgDlgClose').addEventListener('click', () => imageDialog.close());
+    function toggleImageZoom() {
+      const zoomed = imgDlgPreview.classList.toggle('zoomed');
+      imgDlgZoomBtn.textContent = zoomed ? 'Einpassen' : 'Vergrößern';
+    }
+    imgDlgZoomBtn.addEventListener('click', toggleImageZoom);
+    imgDlgPreview.addEventListener('click', toggleImageZoom);
+    // Safari fallback for <dialog closedby="any"> light-dismiss
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const isOutsideDialog = (e, dlg) => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+        let pressedOutside = false;
+        dlg.addEventListener('pointerdown', (e) => { pressedOutside = isOutsideDialog(e, dlg); });
+        dlg.addEventListener('pointerup', (e) => {
+          if (pressedOutside && isOutsideDialog(e, dlg)) dlg.close();
+        });
+      }
     }
 
     // Source Dialog
