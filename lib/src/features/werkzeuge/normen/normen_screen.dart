@@ -1679,6 +1679,7 @@ class _KategorieBadge extends StatelessWidget {
       'Leitfaden' => (const Color(0xFFE0E7FF), const Color(0xFF3730A3)),
       'Fachregel' => (const Color(0xFFDCFCE7), const Color(0xFF166534)),
       'Rechtsprechung' => (const Color(0xFFEDE9FE), const Color(0xFF5B21B6)),
+      'Vorlesungsskript' => (const Color(0xFFF3E8FF), const Color(0xFF6B21A8)),
       _ => (AppTheme.slate100, AppTheme.slate500),
     };
     return Container(
