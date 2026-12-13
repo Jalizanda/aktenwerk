@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -194,26 +195,56 @@ class SyncService {
     }
   }
 
+  Map<String, dynamic> _normalizeFirestoreJson(Map<String, dynamic> raw) {
+    final out = <String, dynamic>{};
+    for (final entry in raw.entries) {
+      final v = entry.value;
+      if (v is Timestamp) {
+        out[entry.key] = v.millisecondsSinceEpoch;
+      } else {
+        out[entry.key] = v;
+      }
+    }
+    if (out['updatedAt'] == null) {
+      out['updatedAt'] =
+          out['_updatedAt'] ?? out['createdAt'] ?? DateTime.now().millisecondsSinceEpoch;
+    }
+    if (out['createdAt'] == null) {
+      out['createdAt'] = out['updatedAt'];
+    }
+    return out;
+  }
+
   Future<int> _pullGeneric<T extends DataClass>(
     String collection,
     T Function(Map<String, dynamic>) fromJson,
-    Future<void> Function(T) upsertLokal,
-  ) async {
+    Future<void> Function(T) upsertLokal, {
+    Future<void> Function(List<T>)? upsertBatchLokal,
+  }) async {
     if (!_fs.enabled) return 0;
     final col = _fs.orgCollection(collection);
     if (col == null) return 0;
     final snap = await col.get();
-    var count = 0;
+    final parsed = <T>[];
     for (final doc in snap.docs) {
       try {
-        final data = fromJson(doc.data());
-        await upsertLokal(data);
-        count++;
+        final data = fromJson(_normalizeFirestoreJson(doc.data()));
+        parsed.add(data);
       } catch (_) {
         // Einzelne defekte Docs sollen den Gesamtlauf nicht killen.
       }
     }
-    return count;
+    if (parsed.isEmpty) return 0;
+    if (upsertBatchLokal != null) {
+      await upsertBatchLokal(parsed);
+      return parsed.length;
+    }
+    await _db.transaction(() async {
+      for (final item in parsed) {
+        await upsertLokal(item);
+      }
+    });
+    return parsed.length;
   }
 
   // ------------------------------------------------------------------
@@ -312,6 +343,9 @@ class SyncService {
         NormenData.fromJson,
         (d) async =>
             _db.into(_db.normen).insertOnConflictUpdate(d).then((_) {}),
+        upsertBatchLokal: (items) => _db.batch((b) {
+          b.insertAllOnConflictUpdate(_db.normen, items);
+        }),
       );
 
   Future<void> pushGeraete() async => _pushAll(
