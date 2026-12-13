@@ -691,8 +691,8 @@ async function fuehreNormChatAus(
   /**
    * Quellen-Rangfolge gemäß Sachverständigen-Hierarchie:
    * 1. Normen (DIN, EN, ISO, VOB, ETA/EAD)              -> +0.10
-   * 2. Richtlinien & Merkblätter (ift, VFF, ZDB, VDI…)  -> +0.06
-   * 3. RAL-Montageleitfaden für Fenster & Haustüren     -> +0.04
+   * 2. RAL-Montageleitfaden für Fenster & Haustüren     -> +0.07
+   * 3. Richtlinien & Merkblätter (ift, VFF, ZDB, VDI…)  -> +0.05
    * 4. Fachbücher / sonstige Literatur                  ->  0.00
    * 5. Vorlesungsskripte (allerletzte Zusatzquelle)     -> -0.08
    */
@@ -709,17 +709,17 @@ async function fuehreNormChatAus(
     ) {
       return 0.1;
     }
-    // 2. Richtlinien & technische Regeln (vor RAL)
+    // 2. RAL-Montageleitfaden für Fenster & Haustüren (vor sonstigen Richtlinien)
+    if (/\b(ral|montageleitfaden)\b/.test(combined)) {
+      return 0.07;
+    }
+    // 3. Richtlinien & technische Regeln
     if (
       /\b(richtlinie|richtlinien|merkblatt|merkblätter|ift|vff|zdb|vdi|vde|dvgw|asr|trgs|trbs|fachregel|flachdachrichtlinie|abdichtungsrichtlinie|arbeitsblatt)\b/.test(
         combined
       )
     ) {
-      return 0.06;
-    }
-    // 3. RAL-Montageleitfaden für Fenster & Haustüren
-    if (/\b(ral|montageleitfaden)\b/.test(combined)) {
-      return 0.04;
+      return 0.05;
     }
     // 4. Fachbücher, Hersteller-Infos, sonstige Quellen
     return 0.0;
@@ -780,8 +780,8 @@ async function fuehreNormChatAus(
     "VERBINDLICHE QUELLEN-RANGFOLGE (STRENG EINHALTEN):\n" +
     "Beantworte und begründe jede Frage vorzugsweise in genau dieser Priorität:\n" +
     "1. **Normen** (DIN, DIN EN, DIN EN ISO, VOB/A/B/C, ETA/EAD) — immer erste Wahl.\n" +
-    "2. **Richtlinien & technische Merkblätter** (z. B. ift-, VFF-, ZDB-, VDI-Richtlinien, Flachdachrichtlinie, ASR, TRGS).\n" +
-    "3. **RAL-Montageleitfaden** („Leitfaden zur Planung und Ausführung der Montage von Fenstern und Haustüren“).\n" +
+    "2. **RAL-Montageleitfaden** („Leitfaden zur Planung und Ausführung der Montage von Fenstern und Haustüren“) — zweite Wahl.\n" +
+    "3. **Richtlinien & technische Merkblätter** (z. B. ift-, VFF-, ZDB-, VDI-Richtlinien, Flachdachrichtlinie, ASR, TRGS).\n" +
     "4. **Fachbücher**, Fachliteratur, Herstellerinformationen oder allgemeines Fachwissen — nur ergänzend, wenn in Stufe 1–3 keine passende Aussage vorliegt.\n" +
     "5. **Vorlesungsskripte (ALLERLETZTE ZUSATZQUELLE)** — nur heranziehen, wenn weder Stufe 1–3 noch Fachbücher (Stufe 4) eine ausreichende Antwort liefern. Jede Aussage aus einem Vorlesungsskript MUSS ausdrücklich als Vorlesungsskript gekennzeichnet werden (z. B. [Vorlesungsskript: Skript K04 · S. 12]). Bei Widersprüchen hat immer die höhere Rangstufe Vorrang.\n\n" +
     "WICHTIGE REGELN FÜR FRAGEBÖGEN, MULTIPLE-CHOICE- UND OFFENE FRAGEN:\n" +
