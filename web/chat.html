@@ -2017,9 +2017,9 @@
           throw new Error(`Server-Fehler (${res.status}): ${errBody.slice(0, 300)}`);
         }
 
-        // Live-NDJSON-Stream lesen (Status-Updates + Token-Streaming)
+        // Live-SSE-Stream lesen (text/event-stream: ungepuffertes Live-Streaming über Cloud Run)
         const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/x-ndjson') && res.body) {
+        if ((contentType.includes('text/event-stream') || contentType.includes('application/x-ndjson')) && res.body) {
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
           let buf = '';
@@ -2067,29 +2067,31 @@
             }
           };
 
+          const processLine = (rawLine) => {
+            const line = rawLine.trim();
+            if (!line || line.startsWith(':')) return;
+            const payload = line.startsWith('data:') ? line.slice(5).trim() : line;
+            if (!payload || payload === '[DONE]') return;
+            let ev;
+            try {
+              ev = JSON.parse(payload);
+            } catch (_) {
+              return;
+            }
+            handleEvent(ev);
+          };
+
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
             buf += decoder.decode(value, { stream: true });
             let nl;
             while ((nl = buf.indexOf('\n')) !== -1) {
-              const line = buf.slice(0, nl).trim();
+              processLine(buf.slice(0, nl));
               buf = buf.slice(nl + 1);
-              if (!line) continue;
-              let ev;
-              try {
-                ev = JSON.parse(line);
-              } catch (_) {
-                continue;
-              }
-              handleEvent(ev);
             }
           }
-          if (buf.trim()) {
-            try {
-              handleEvent(JSON.parse(buf.trim()));
-            } catch (_) {}
-          }
+          if (buf.trim()) processLine(buf);
 
           if (generation !== reqGeneration) return;
           if (!finalData) {

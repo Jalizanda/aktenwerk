@@ -12,6 +12,7 @@ const EMBEDDING_MODEL = "text-multilingual-embedding-002";
 const GEN_LOCATION = process.env.GEN_LOCATION ?? "europe-west1";
 export const GEN_MODEL_FAST = process.env.GEN_MODEL_FAST ?? "gemini-3.8-flash";
 export const GEN_MODEL_PRO = process.env.GEN_MODEL_PRO ?? "gemini-3.1-pro-preview";
+export const GEN_MODEL_OCR = "gemini-2.5-flash";
 const GEN_MODEL_FALLBACK = "gemini-2.5-flash";
 const RANKING_MODEL = "semantic-ranker-default@latest";
 

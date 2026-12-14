@@ -37,6 +37,7 @@ import {
   rerankCandidates,
   RankCandidate,
   GEN_MODEL_FAST,
+  GEN_MODEL_OCR,
   GEN_MODEL_PRO,
 } from "./vertex";
 import { extractPdfChunks } from "./pdf";
@@ -553,18 +554,20 @@ async function fuehreNormChatAus(
           system: ocrSystem,
           userPrompt: ocrPrompt,
           anhaenge,
+          model: GEN_MODEL_OCR,
           temperature: 0.0,
           maxOutputTokens: fastMode ? 1200 : 1536,
           thinkingBudget: 0,
         });
       } else {
-        // Paralleles OCR pro Bild -> ca. 2–3x schneller bei 2–5 Fotos!
+        // Paralleles OCR pro Bild auf EU gemini-2.5-flash (kein 429-Throttling auf global!)
         const perImageResults = await Promise.all(
           anhaenge.map((att) =>
             generateAnswer({
               system: ocrSystem,
               userPrompt: ocrPrompt,
               anhaenge: [att],
+              model: GEN_MODEL_OCR,
               temperature: 0.0,
               maxOutputTokens: fastMode ? 800 : 1200,
               thinkingBudget: 0,
@@ -1073,13 +1076,16 @@ export const normChatHttp = onRequest(
     const useStream = !!data.stream;
 
     if (useStream) {
+      // text/event-stream (SSE) + flushHeaders verhindert Proxy-Buffering in Google Cloud Run / GFE!
       res.status(200);
-      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
       res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders?.();
       const writeEvent = (obj: Record<string, unknown>) => {
         if (!res.writableEnded) {
           try {
-            res.write(JSON.stringify(obj) + "\n");
+            res.write(`data: ${JSON.stringify(obj)}\n\n`);
           } catch {
             // Verbindung bereits geschlossen
           }
@@ -1088,7 +1094,7 @@ export const normChatHttp = onRequest(
       const heartbeat = setInterval(() => {
         if (!res.writableEnded) {
           try {
-            res.write("\n");
+            res.write(": ping\n\n");
           } catch {
             // ignore
           }
