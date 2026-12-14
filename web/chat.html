@@ -1834,7 +1834,12 @@
       if (isLoading) {
         const loader = document.createElement('div');
         loader.className = 'msg-row assistant';
-        loader.innerHTML = `<div class="typing"><div class="spinner-sm"></div><span>Normen-Datenbank wird durchsucht …</span></div>`;
+        const lastUser = [...history].reverse().find((m) => m.rolle === 'user');
+        const attCount = lastUser?.anhaenge?.length || 0;
+        const label = attCount > 1
+          ? `${attCount} Anhänge & Normen-Datenbank werden ausgewertet …`
+          : 'Normen-Datenbank wird durchsucht …';
+        loader.innerHTML = `<div class="typing"><div class="spinner-sm"></div><span>${label}</span></div>`;
         messagesEl.appendChild(loader);
       }
 
@@ -1973,12 +1978,15 @@
           );
         }
 
+        // Direkt über Cloud Run (cors: true) aufrufen, um das harte 60-s-Timeout
+        // des Firebase-Hosting-Proxys (/api/normChat) bei mehreren Fotos zu umgehen.
+        const NORM_CHAT_URL = 'https://normchathttp-ej6fczj3la-ew.a.run.app';
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 90000);
+        const timer = setTimeout(() => ctrl.abort(), 118000);
 
         let res;
         try {
-          res = await fetch('/api/normChat', {
+          res = await fetch(NORM_CHAT_URL, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -1993,7 +2001,12 @@
 
         if (!res.ok) {
           const errBody = await res.text();
-          throw new Error(`Server-Fehler (${res.status}): ${errBody}`);
+          if (errBody.trimStart().startsWith('<')) {
+            throw new Error(
+              `Server-Zeitüberschreitung (${res.status}). Bitte versuche es mit 1–3 Bildern gleichzeitig erneut.`
+            );
+          }
+          throw new Error(`Server-Fehler (${res.status}): ${errBody.slice(0, 300)}`);
         }
 
         const data = await res.json();
@@ -2010,7 +2023,7 @@
       } catch (err) {
         if (generation === reqGeneration) {
           if (err.name === 'AbortError') {
-            showError('Zeitüberschreitung beim Senden (über 90 s). Bitte versuche es mit weniger Anhängen erneut.');
+            showError('Zeitüberschreitung beim Senden (über 2 Min.). Bitte sende maximal 3–4 Fotos gleichzeitig.');
           } else if (String(err.message || err).includes('Load failed') || String(err.message || err).includes('Failed to fetch')) {
             showError('Verbindung beim Senden unterbrochen (z. B. Netzwechsel oder Display gesperrt). Bitte erneut senden.');
           } else {
