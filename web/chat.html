@@ -1046,6 +1046,7 @@
     let draftAttachments = []; // { dateiname, mimeType, base64Data, sizeBytes }
     let fastMode = true;
     let isLoading = false;
+    let loadingStatusText = '';
     let reqGeneration = 0;
 
     // DOM
@@ -1836,10 +1837,12 @@
         loader.className = 'msg-row assistant';
         const lastUser = [...history].reverse().find((m) => m.rolle === 'user');
         const attCount = lastUser?.anhaenge?.length || 0;
-        const label = attCount > 1
-          ? `${attCount} Anhänge & Normen-Datenbank werden ausgewertet …`
+        const fallbackLabel = attCount > 1
+          ? `${attCount} Fotos werden parallel ausgelesen …`
           : 'Normen-Datenbank wird durchsucht …';
-        loader.innerHTML = `<div class="typing"><div class="spinner-sm"></div><span>${label}</span></div>`;
+        const label = loadingStatusText || fallbackLabel;
+        loader.innerHTML = `<div class="typing"><div class="spinner-sm"></div><span id="liveStatusText"></span></div>`;
+        loader.querySelector('#liveStatusText').textContent = label;
         messagesEl.appendChild(loader);
       }
 
@@ -1965,6 +1968,7 @@
           frage: frageText,
           historie: history.slice(0, -1).map((m) => ({ rolle: m.rolle, text: m.text })),
           fastMode,
+          stream: true,
         };
         if (attachments.length) {
           payloadObj.anhaenge = attachments.map((a) => ({
@@ -2013,20 +2017,116 @@
           throw new Error(`Server-Fehler (${res.status}): ${errBody.slice(0, 300)}`);
         }
 
-        const data = await res.json();
-        if (data && data.error) {
-          throw new Error(data.message || String(data.error));
+        // Live-NDJSON-Stream lesen (Status-Updates + Token-Streaming)
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/x-ndjson') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          let streamedMsg = null;
+          let finalData = null;
+          let rafPending = false;
+
+          const scheduleRender = () => {
+            if (rafPending) return;
+            rafPending = true;
+            requestAnimationFrame(() => {
+              rafPending = false;
+              if (generation === reqGeneration) renderMessages();
+            });
+          };
+
+          const handleEvent = (ev) => {
+            if (generation !== reqGeneration || !ev || typeof ev !== 'object') return;
+            if (ev.type === 'status' && ev.text) {
+              loadingStatusText = ev.text;
+              const el = $('liveStatusText');
+              if (el) {
+                el.textContent = ev.text;
+              } else {
+                scheduleRender();
+              }
+            } else if (ev.type === 'delta' && ev.text) {
+              if (!streamedMsg) {
+                streamedMsg = {
+                  rolle: 'assistant',
+                  text: '',
+                  quellen: [],
+                  zeit: new Date().toISOString(),
+                };
+                history.push(streamedMsg);
+                loadingStatusText = '';
+                isLoading = false;
+              }
+              streamedMsg.text += ev.text;
+              scheduleRender();
+            } else if (ev.type === 'done') {
+              finalData = ev;
+            } else if (ev.type === 'error') {
+              throw new Error(ev.message || 'Unbekannter Server-Fehler');
+            }
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let nl;
+            while ((nl = buf.indexOf('\n')) !== -1) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              let ev;
+              try {
+                ev = JSON.parse(line);
+              } catch (_) {
+                continue;
+              }
+              handleEvent(ev);
+            }
+          }
+          if (buf.trim()) {
+            try {
+              handleEvent(JSON.parse(buf.trim()));
+            } catch (_) {}
+          }
+
+          if (generation !== reqGeneration) return;
+          if (!finalData) {
+            if (!streamedMsg) {
+              throw new Error('Keine Antwort vom Server erhalten. Bitte erneut senden.');
+            }
+          } else {
+            if (!streamedMsg) {
+              streamedMsg = {
+                rolle: 'assistant',
+                text: finalData.antwort || '',
+                quellen: Array.isArray(finalData.quellen) ? finalData.quellen : [],
+                zeit: new Date().toISOString(),
+              };
+              history.push(streamedMsg);
+            } else {
+              if (finalData.antwort) streamedMsg.text = finalData.antwort;
+              streamedMsg.quellen = Array.isArray(finalData.quellen) ? finalData.quellen : [];
+            }
+          }
+          saveChatToFirestore();
+        } else {
+          const data = await res.json();
+          if (data && data.error) {
+            throw new Error(data.message || String(data.error));
+          }
+          if (generation !== reqGeneration) return;
+
+          history.push({
+            rolle: 'assistant',
+            text: data.antwort || '',
+            quellen: Array.isArray(data.quellen) ? data.quellen : [],
+            zeit: new Date().toISOString(),
+          });
+
+          saveChatToFirestore();
         }
-        if (generation !== reqGeneration) return;
-
-        history.push({
-          rolle: 'assistant',
-          text: data.antwort || '',
-          quellen: Array.isArray(data.quellen) ? data.quellen : [],
-          zeit: new Date().toISOString(),
-        });
-
-        saveChatToFirestore();
       } catch (err) {
         if (generation === reqGeneration) {
           if (err.name === 'AbortError') {
@@ -2043,6 +2143,7 @@
         }
         if (generation === reqGeneration) {
           isLoading = false;
+          loadingStatusText = '';
           sendBtn.disabled = false;
           renderMessages();
         }

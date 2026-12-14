@@ -33,6 +33,7 @@ import * as logger from "firebase-functions/logger";
 import {
   embedTexts,
   generateAnswer,
+  generateAnswerStream,
   rerankCandidates,
   RankCandidate,
   GEN_MODEL_FAST,
@@ -511,31 +512,74 @@ async function fuehreNormChatAus(
     filterOrgId?: string;
     fastMode: boolean;
     anhaenge: { mimeType: string; base64Data: string }[];
+    onStatus?: (text: string) => void;
+    onDelta?: (chunk: string) => void;
   }
 ): Promise<ChatResponse> {
-  const { frage, historie, filterNormIds, filterOrgId, fastMode, anhaenge } =
-    params;
+  const {
+    frage,
+    historie,
+    filterNormIds,
+    filterOrgId,
+    fastMode,
+    anhaenge,
+    onStatus,
+    onDelta,
+  } = params;
   const t0 = Date.now();
 
-  // 1) Schnelle OCR- & Fragen-Extraktion für Vektorsuche, falls Fotos/Dokumente angehängt sind
+  // 1) Schnelle, parallele OCR- & Fragen-Extraktion pro Foto/Dokument
   let ocrVolltext = "";
   let suchAnfragen: string[] = [frage];
   const tOcr0 = Date.now();
 
   if (anhaenge.length > 0) {
+    onStatus?.(
+      anhaenge.length > 1
+        ? `${anhaenge.length} Fotos werden parallel ausgelesen …`
+        : "Foto wird ausgelesen …"
+    );
+    const ocrSystem =
+      "Du bist ein schneller, präziser OCR- und Fragen-Extrahierer. " +
+      "Lies alle Fragen (inkl. Nummer und Antwortoptionen A/B/C/D), Norm-Nummern und Fachbegriffe exakt aus. " +
+      "Wenn mehrere Fragen auf dem Blatt stehen, trenne jede Frage mit '---FRAGE---'.";
+    const ocrPrompt =
+      "Extrahiere alle Fragen, Antwortoptionen, Maßangaben und Normen aus dem Anhang. Trenne mehrere Fragen mit '---FRAGE---'.";
+
     try {
-      const ocrText = await generateAnswer({
-        system:
-          "Du bist ein schneller, präziser OCR- und Fragen-Extrahierer. " +
-          "Lies alle Fragen (inkl. Nummer und Antwortoptionen A/B/C/D), Norm-Nummern und Fachbegriffe exakt aus. " +
-          "Wenn mehrere Fragen auf dem Blatt stehen, trenne jede Frage mit '---FRAGE---'.",
-        userPrompt:
-          "Extrahiere alle Fragen, Antwortoptionen, Maßangaben und Normen aus dem Anhang. Trenne mehrere Fragen mit '---FRAGE---'.",
-        anhaenge,
-        temperature: 0.0,
-        maxOutputTokens: fastMode ? 1200 : 1536,
-        thinkingBudget: 0,
-      });
+      let ocrText = "";
+      if (anhaenge.length === 1) {
+        ocrText = await generateAnswer({
+          system: ocrSystem,
+          userPrompt: ocrPrompt,
+          anhaenge,
+          temperature: 0.0,
+          maxOutputTokens: fastMode ? 1200 : 1536,
+          thinkingBudget: 0,
+        });
+      } else {
+        // Paralleles OCR pro Bild -> ca. 2–3x schneller bei 2–5 Fotos!
+        const perImageResults = await Promise.all(
+          anhaenge.map((att) =>
+            generateAnswer({
+              system: ocrSystem,
+              userPrompt: ocrPrompt,
+              anhaenge: [att],
+              temperature: 0.0,
+              maxOutputTokens: fastMode ? 800 : 1200,
+              thinkingBudget: 0,
+            }).catch((err) => {
+              logger.warn("Einzelbild-OCR fehlgeschlagen", err);
+              return "";
+            })
+          )
+        );
+        ocrText = perImageResults
+          .map((t) => t.trim())
+          .filter((t) => t.length > 0)
+          .join("\n---FRAGE---\n");
+      }
+
       if (ocrText && ocrText.trim().length > 0) {
         ocrVolltext = ocrText.trim();
         const teile = ocrVolltext
@@ -571,6 +615,8 @@ async function fuehreNormChatAus(
     }
   }
   const ocrMs = Date.now() - tOcr0;
+
+  onStatus?.("Normen-Datenbank wird durchsucht …");
 
   const combinedSearchQuery = ocrVolltext
     ? `${frage}\n${ocrVolltext}`
@@ -847,16 +893,18 @@ async function fuehreNormChatAus(
   const sendImagesInFinalCall = !fastMode || ocrVolltext.length < 80;
 
   const tGen0 = Date.now();
+  onStatus?.("Antwort wird erstellt …");
+  const genArgs = {
+    system: systemAnweisung,
+    historie: historie.slice(-6),
+    userPrompt,
+    anhaenge: sendImagesInFinalCall ? anhaenge : undefined,
+    model: gewaehltesModell,
+    maxOutputTokens: fastMode ? 2400 : 8192,
+    ...(fastMode ? { thinkingBudget: 0 } : {}),
+  };
   const [antwortRaw, urlMap] = await Promise.all([
-    generateAnswer({
-      system: systemAnweisung,
-      historie: historie.slice(-6),
-      userPrompt,
-      anhaenge: sendImagesInFinalCall ? anhaenge : undefined,
-      model: gewaehltesModell,
-      maxOutputTokens: fastMode ? 2400 : 8192,
-      ...(fastMode ? { thinkingBudget: 0 } : {}),
-    }),
+    onDelta ? generateAnswerStream(genArgs, onDelta) : generateAnswer(genArgs),
     ladePdfUrls(db, quellen),
   ]);
   const genMs = Date.now() - tGen0;
@@ -967,6 +1015,7 @@ export const normChatHttp = onRequest(
       mode?: string;
       system?: string;
       prompt?: string;
+      stream?: boolean;
     };
 
     if (data.mode === "direct_json") {
@@ -1021,9 +1070,58 @@ export const normChatHttp = onRequest(
       .filter((a) => a.mimeType && a.base64Data);
 
     const db = getFirestore();
+    const useStream = !!data.stream;
 
-    // Sofort HTTP-Header + Leerzeichen-Heartbeat alle 10 s senden (gültiges JSON-Whitespace),
-    // damit iOS Safari/Chrome (WKWebView) lange Anfragen nicht wegen stiller Leitung abbrechen.
+    if (useStream) {
+      res.status(200);
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      const writeEvent = (obj: Record<string, unknown>) => {
+        if (!res.writableEnded) {
+          try {
+            res.write(JSON.stringify(obj) + "\n");
+          } catch {
+            // Verbindung bereits geschlossen
+          }
+        }
+      };
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) {
+          try {
+            res.write("\n");
+          } catch {
+            // ignore
+          }
+        }
+      }, 10_000);
+
+      try {
+        const result = await fuehreNormChatAus(db, {
+          frage,
+          historie,
+          filterNormIds,
+          filterOrgId,
+          fastMode,
+          anhaenge,
+          onStatus: (text) => writeEvent({ type: "status", text }),
+          onDelta: (text) => writeEvent({ type: "delta", text }),
+        });
+        clearInterval(heartbeat);
+        writeEvent({ type: "done", ...result });
+        if (!res.writableEnded) res.end();
+      } catch (err) {
+        clearInterval(heartbeat);
+        logger.error("normChatHttp stream failed", err);
+        writeEvent({
+          type: "error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    // Standard-JSON-Modus (z. B. Flutter-App): sofort Header + Leerzeichen-Heartbeat alle 10 s
     res.status(200);
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");

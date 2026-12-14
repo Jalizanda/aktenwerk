@@ -371,3 +371,154 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
     `Gemini-Aufruf fehlgeschlagen (${lastStatus}): ${lastErrText.slice(0, 500)}`
   );
 }
+
+/**
+ * Streamt die Gemini-Antwort via Vertex AI `:streamGenerateContent?alt=sse`
+ * und ruft `onDelta` für jedes eingehende Text-Fragment auf.
+ * Gibt am Ende den vollständigen zusammengesetzten Antworttext zurück.
+ */
+export async function generateAnswerStream(
+  args: AnswerArgs,
+  onDelta: (chunk: string) => void
+): Promise<string> {
+  const contents: { role: string; parts: unknown[] }[] = [];
+  for (const turn of args.historie ?? []) {
+    const role = turn.rolle === "user" ? "user" : "model";
+    if (turn.text && turn.text.trim().length > 0) {
+      contents.push({ role, parts: [{ text: turn.text }] });
+    }
+  }
+
+  const userParts: unknown[] = [{ text: args.userPrompt }];
+  if (args.anhaenge && args.anhaenge.length > 0) {
+    for (const a of args.anhaenge) {
+      if (a.base64Data && a.mimeType) {
+        userParts.push({
+          inlineData: {
+            mimeType: a.mimeType,
+            data: a.base64Data,
+          },
+        });
+      }
+    }
+  }
+  contents.push({ role: "user", parts: userParts });
+
+  const body = {
+    systemInstruction: { role: "system", parts: [{ text: args.system }] },
+    contents,
+    generationConfig: {
+      temperature: args.temperature ?? 0.15,
+      maxOutputTokens: args.maxOutputTokens ?? 8192,
+      ...(args.responseMimeType
+        ? { responseMimeType: args.responseMimeType }
+        : {}),
+      ...(typeof args.thinkingBudget === "number"
+        ? { thinkingConfig: { thinkingBudget: args.thinkingBudget } }
+        : {}),
+    },
+  };
+
+  const requestedModel = args.model ?? GEN_MODEL_FAST;
+  const targets: { model: string; location: string }[] = [];
+  if (requestedModel.startsWith("gemini-3")) {
+    targets.push({ model: requestedModel, location: "global" });
+    if (requestedModel !== GEN_MODEL_FAST) {
+      targets.push({ model: GEN_MODEL_FAST, location: "global" });
+    }
+    targets.push(
+      { model: GEN_MODEL_FALLBACK, location: GEN_LOCATION },
+      { model: GEN_MODEL_FALLBACK, location: "europe-west4" },
+      { model: GEN_MODEL_FALLBACK, location: "global" }
+    );
+  } else {
+    for (const loc of Array.from(
+      new Set([GEN_LOCATION, "europe-west4", "europe-west3", "global"])
+    )) {
+      targets.push({ model: requestedModel, location: loc });
+    }
+  }
+
+  let lastStatus = 0;
+  let lastErrText = "";
+
+  for (let i = 0; i < targets.length; i++) {
+    const { model, location: loc } = targets[i];
+    const host =
+      loc === "global"
+        ? "aiplatform.googleapis.com"
+        : `${loc}-aiplatform.googleapis.com`;
+    const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${loc}/publishers/google/models/${model}:streamGenerateContent?alt=sse`;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const auth = await getAuthHeader(attempt > 0);
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      if (resp.ok && resp.body) {
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuf = "";
+        let fullText = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          let nlIdx: number;
+          while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
+            const line = sseBuf.slice(0, nlIdx).trim();
+            sseBuf = sseBuf.slice(nlIdx + 1);
+            if (!line.startsWith("data:")) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr || jsonStr === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(jsonStr) as {
+                candidates?: { content?: { parts?: { text?: string }[] } }[];
+              };
+              const piece =
+                parsed.candidates?.[0]?.content?.parts
+                  ?.map((p) => p.text ?? "")
+                  .join("") ?? "";
+              if (piece) {
+                fullText += piece;
+                onDelta(piece);
+              }
+            } catch {
+              // Unvollständiges/nicht-JSON-Fragment überspringen
+            }
+          }
+        }
+        return fullText;
+      }
+
+      lastStatus = resp.status;
+      lastErrText = await resp.text();
+      if (resp.status === 401) invalidateTokenCache();
+      if (resp.status === 404 && i < targets.length - 1) break;
+
+      const retriable =
+        resp.status === 429 ||
+        resp.status === 503 ||
+        resp.status === 500 ||
+        resp.status === 401;
+      if (!retriable) {
+        throw new Error(
+          `Gemini-Stream fehlgeschlagen (${lastStatus}): ${lastErrText.slice(0, 500)}`
+        );
+      }
+      if (attempt === 0 && i < targets.length - 1 && resp.status === 429) {
+        await new Promise((r) => setTimeout(r, 600));
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
+  }
+
+  throw new Error(
+    `Gemini-Stream fehlgeschlagen (${lastStatus}): ${lastErrText.slice(0, 500)}`
+  );
+}
