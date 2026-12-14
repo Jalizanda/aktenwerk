@@ -533,6 +533,7 @@ async function fuehreNormChatAus(
         anhaenge,
         temperature: 0.0,
         maxOutputTokens: 1536,
+        thinkingBudget: 0,
       });
       if (ocrText && ocrText.trim().length > 0) {
         ocrVolltext = ocrText.trim();
@@ -820,6 +821,7 @@ async function fuehreNormChatAus(
       userPrompt,
       anhaenge,
       model: gewaehltesModell,
+      ...(fastMode ? { thinkingBudget: 0 } : {}),
     }),
     ladePdfUrls(db, quellen),
   ]);
@@ -970,6 +972,22 @@ export const normChatHttp = onRequest(
 
     const db = getFirestore();
 
+    // Sofort HTTP-Header + Leerzeichen-Heartbeat alle 10 s senden (gültiges JSON-Whitespace),
+    // damit iOS Safari/Chrome (WKWebView) lange Anfragen nicht wegen stiller Leitung abbrechen.
+    res.status(200);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.write(" ");
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        try {
+          res.write(" ");
+        } catch {
+          // Verbindung bereits geschlossen
+        }
+      }
+    }, 10_000);
+
     try {
       const result = await fuehreNormChatAus(db, {
         frage,
@@ -979,13 +997,21 @@ export const normChatHttp = onRequest(
         fastMode,
         anhaenge,
       });
-      res.json(result);
+      clearInterval(heartbeat);
+      if (!res.writableEnded) {
+        res.end(JSON.stringify(result));
+      }
     } catch (err) {
+      clearInterval(heartbeat);
       logger.error("normChatHttp failed", err);
-      res.status(500).json({
-        error: "internal",
-        message: err instanceof Error ? err.message : String(err),
-      });
+      if (!res.writableEnded) {
+        res.end(
+          JSON.stringify({
+            error: "internal",
+            message: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
     }
   }
 );

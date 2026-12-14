@@ -1948,7 +1948,11 @@
       sendBtn.disabled = true;
       renderMessages();
 
+      let wakeLock = null;
       try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
+        }
         const idToken = await currentUser.getIdToken();
         const frageText = text || (
           'Beantworte alle Fragen auf dem angehängten Blatt/Foto kurz und präzise ' +
@@ -2010,6 +2014,9 @@
         }
 
         const data = await res.json();
+        if (data && data.error) {
+          throw new Error(data.message || String(data.error));
+        }
         if (generation !== reqGeneration) return;
 
         history.push({
@@ -2031,6 +2038,9 @@
           }
         }
       } finally {
+        if (wakeLock) {
+          wakeLock.release().catch(() => {});
+        }
         if (generation === reqGeneration) {
           isLoading = false;
           sendBtn.disabled = false;

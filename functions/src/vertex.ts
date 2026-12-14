@@ -239,6 +239,7 @@ export interface AnswerArgs {
   maxOutputTokens?: number;
   responseMimeType?: string;
   model?: string;
+  thinkingBudget?: number;
 }
 
 /**
@@ -280,6 +281,9 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
       maxOutputTokens: args.maxOutputTokens ?? 8192,
       ...(args.responseMimeType
         ? { responseMimeType: args.responseMimeType }
+        : {}),
+      ...(typeof args.thinkingBudget === "number"
+        ? { thinkingConfig: { thinkingBudget: args.thinkingBudget } }
         : {}),
     },
   };
