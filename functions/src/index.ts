@@ -520,6 +520,7 @@ async function fuehreNormChatAus(
   // 1) Schnelle OCR- & Fragen-Extraktion für Vektorsuche, falls Fotos/Dokumente angehängt sind
   let ocrVolltext = "";
   let suchAnfragen: string[] = [frage];
+  const tOcr0 = Date.now();
 
   if (anhaenge.length > 0) {
     try {
@@ -532,7 +533,7 @@ async function fuehreNormChatAus(
           "Extrahiere alle Fragen, Antwortoptionen, Maßangaben und Normen aus dem Anhang. Trenne mehrere Fragen mit '---FRAGE---'.",
         anhaenge,
         temperature: 0.0,
-        maxOutputTokens: 1536,
+        maxOutputTokens: fastMode ? 1200 : 1536,
         thinkingBudget: 0,
       });
       if (ocrText && ocrText.trim().length > 0) {
@@ -542,9 +543,17 @@ async function fuehreNormChatAus(
           .map((s) => s.trim())
           .filter((s) => s.length >= 8);
         if (teile.length > 1) {
-          suchAnfragen = teile
-            .slice(0, 15)
-            .map((teil) => `${frage}\n${teil}`);
+          const maxQueries = fastMode ? 6 : 12;
+          if (teile.length <= maxQueries) {
+            suchAnfragen = teile.map((teil) => `${frage}\n${teil}`);
+          } else {
+            // Mehrere Fragen kompakt zu maxQueries Suchgruppen bündeln (spart Vector-Queries)
+            const chunkSize = Math.ceil(teile.length / maxQueries);
+            suchAnfragen = [];
+            for (let i = 0; i < teile.length; i += chunkSize) {
+              suchAnfragen.push(teile.slice(i, i + chunkSize).join("\n"));
+            }
+          }
         } else {
           suchAnfragen = [`${frage}\n\n[Inhalt aus Anhang]:\n${ocrVolltext}`];
         }
@@ -558,16 +567,19 @@ async function fuehreNormChatAus(
       .map((s) => s.trim())
       .filter((s) => s.length >= 12);
     if (textTeile.length > 1 && textTeile.length <= 15) {
-      suchAnfragen = textTeile;
+      suchAnfragen = fastMode ? textTeile.slice(0, 6) : textTeile;
     }
   }
+  const ocrMs = Date.now() - tOcr0;
 
   const combinedSearchQuery = ocrVolltext
     ? `${frage}\n${ocrVolltext}`
     : frage;
 
   // 2) Alle Suchanfragen als RETRIEVAL_QUERY in `text-multilingual-embedding-002` einbetten
+  const tEmbed0 = Date.now();
   const embeddings = await embedTexts(suchAnfragen, "RETRIEVAL_QUERY");
+  const embedMs = Date.now() - tEmbed0;
   const validEmbeddings = embeddings.filter(
     (e) => e && e.length === EMBEDDING_DIMS
   );
@@ -578,6 +590,7 @@ async function fuehreNormChatAus(
   // 3) Hybrid Search:
   //    a) Parallele Firestore Vector Search (Top-24 Kandidaten)
   //    b) Gezielte Abfrage explizit genannter Normen (falls in Frage erwähnt)
+  const tSearch0 = Date.now();
   let baseQuery: FirebaseFirestore.Query = db.collection("norm_chunks");
   if (filterOrgId) {
     baseQuery = baseQuery.where("orgId", "==", filterOrgId);
@@ -588,8 +601,10 @@ async function fuehreNormChatAus(
 
   const limitProFrage =
     validEmbeddings.length === 1
-      ? VECTOR_CANDIDATES_K
-      : Math.max(4, Math.ceil(32 / validEmbeddings.length));
+      ? fastMode
+        ? 14
+        : VECTOR_CANDIDATES_K
+      : Math.max(4, Math.ceil((fastMode ? 20 : 32) / validEmbeddings.length));
 
   const vectorPromises = validEmbeddings.map((emb) =>
     baseQuery
@@ -625,8 +640,10 @@ async function fuehreNormChatAus(
     Promise.all(vectorPromises),
     keywordPromise,
   ]);
+  const searchMs = Date.now() - tSearch0;
 
-  // Alle Kandidaten-Dokumente deduplizieren (max. 36 Kandidaten für den Reranker)
+  // Alle Kandidaten-Dokumente deduplizieren (max. 24 im FAST-Modus, 36 im Standard-Modus)
+  const maxCandidates = fastMode ? 24 : 36;
   const candidateDocsMap = new Map<
     string,
     FirebaseFirestore.QueryDocumentSnapshot
@@ -638,7 +655,7 @@ async function fuehreNormChatAus(
   }
   for (const s of vectorSnaps) {
     for (const doc of s.docs) {
-      if (!candidateDocsMap.has(doc.id) && candidateDocsMap.size < 36) {
+      if (!candidateDocsMap.has(doc.id) && candidateDocsMap.size < maxCandidates) {
         candidateDocsMap.set(doc.id, doc);
       }
     }
@@ -652,42 +669,52 @@ async function fuehreNormChatAus(
         "Ich habe in der Normen-Bibliothek keine passenden Stellen gefunden. " +
         "Wenn die Norm hochgeladen ist, prüfe bitte, ob ihre Indexierung abgeschlossen ist.",
       quellen: [],
-      modell: "gemini-3.5-flash",
+      modell: fastMode ? GEN_MODEL_FAST : GEN_MODEL_PRO,
       dauerMs: String(Date.now() - t0),
       anzahlChunks: "0",
     };
   }
 
-  // 4) Cross-Encoder Reranking via Vertex AI Ranking API (`semantic-ranker-default@latest`)
-  //    kombiniert mit lexikalischem Fachbegriff-/Normnummern-Boost
-  const targetTopK =
-    suchAnfragen.length > 1
+  // 4) Reranking: Im Standard-Modus via Cross-Encoder (`semantic-ranker-default@latest`),
+  //    im FAST-Modus direkt über Vektor-Rang + lexikalischen Boost + Quellen-Priorität (spart 3–6 s).
+  const targetTopK = fastMode
+    ? suchAnfragen.length > 1
+      ? Math.min(10, Math.max(6, suchAnfragen.length * 2))
+      : 8
+    : suchAnfragen.length > 1
       ? Math.min(18, Math.max(FINAL_TOP_K, suchAnfragen.length * 2))
       : FINAL_TOP_K;
 
-  const rankCandidatesList: RankCandidate[] = candidateDocs.map((doc) => {
-    const d = doc.data();
-    const nummer = (d.nummer as string) ?? "";
-    const titel = (d.titel as string) ?? "";
-    const page = (d.page as number) ?? 0;
-    const text = (d.text as string) ?? "";
-    return {
-      id: doc.id,
-      title: `${nummer}${titel ? ` — ${titel}` : ""} (S. ${page})`,
-      content: text,
-    };
-  });
-
-  const reranked = await rerankCandidates(
-    combinedSearchQuery,
-    rankCandidatesList,
-    candidateDocs.length
-  );
-
+  const tRerank0 = Date.now();
   const scoreMap = new Map<string, number>();
-  for (const r of reranked) {
-    scoreMap.set(r.id, r.score);
+  if (fastMode) {
+    candidateDocs.forEach((doc, idx) => {
+      scoreMap.set(doc.id, Math.max(0.15, 0.9 - idx * 0.025));
+    });
+  } else {
+    const rankCandidatesList: RankCandidate[] = candidateDocs.map((doc) => {
+      const d = doc.data();
+      const nummer = (d.nummer as string) ?? "";
+      const titel = (d.titel as string) ?? "";
+      const page = (d.page as number) ?? 0;
+      const text = (d.text as string) ?? "";
+      return {
+        id: doc.id,
+        title: `${nummer}${titel ? ` — ${titel}` : ""} (S. ${page})`,
+        content: text,
+      };
+    });
+
+    const reranked = await rerankCandidates(
+      combinedSearchQuery,
+      rankCandidatesList,
+      candidateDocs.length
+    );
+    for (const r of reranked) {
+      scoreMap.set(r.id, r.score);
+    }
   }
+  const rerankMs = Date.now() - tRerank0;
 
   /**
    * Quellen-Rangfolge gemäß Sachverständigen-Hierarchie:
@@ -814,25 +841,48 @@ async function fuehreNormChatAus(
 
   const gewaehltesModell = fastMode ? GEN_MODEL_FAST : GEN_MODEL_PRO;
 
+  // Im FAST-Modus wurden Text/Fragen bereits vollständig per OCR extrahiert:
+  // Fotos nicht ein zweites Mal als Multimodal-Tokens mitsenden (halbiert Antwortzeit),
+  // außer es handelt sich um ein reines Baustellen-/Detailfoto mit kaum Text (< 80 Zeichen).
+  const sendImagesInFinalCall = !fastMode || ocrVolltext.length < 80;
+
+  const tGen0 = Date.now();
   const [antwortRaw, urlMap] = await Promise.all([
     generateAnswer({
       system: systemAnweisung,
       historie: historie.slice(-6),
       userPrompt,
-      anhaenge,
+      anhaenge: sendImagesInFinalCall ? anhaenge : undefined,
       model: gewaehltesModell,
+      maxOutputTokens: fastMode ? 2400 : 8192,
       ...(fastMode ? { thinkingBudget: 0 } : {}),
     }),
     ladePdfUrls(db, quellen),
   ]);
+  const genMs = Date.now() - tGen0;
   const antwort = antwortRaw.trim();
   const relevanteQuellen = filterUndAnreichernQuellen(quellen, antwort, urlMap);
+  const totalMs = Date.now() - t0;
+
+  logger.info("normChat timing", {
+    fastMode,
+    anhaenge: anhaenge.length,
+    queries: suchAnfragen.length,
+    chunks: scoredDocs.length,
+    sendImagesInFinalCall,
+    ocrMs,
+    embedMs,
+    searchMs,
+    rerankMs,
+    genMs,
+    totalMs,
+  });
 
   return {
     antwort,
     quellen: relevanteQuellen,
     modell: gewaehltesModell,
-    dauerMs: String(Date.now() - t0),
+    dauerMs: String(totalMs),
     anzahlChunks: String(scoredDocs.length),
   };
 }
