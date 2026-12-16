@@ -691,20 +691,24 @@ async function fuehreNormChatAus(
   ]);
   const searchMs = Date.now() - tSearch0;
 
-  // Alle Kandidaten-Dokumente deduplizieren (max. 24 im FAST-Modus, 36 im Standard-Modus)
-  const maxCandidates = fastMode ? 24 : 36;
+  // Alle Kandidaten-Dokumente per Round-Robin nach Rang deduplizieren,
+  // damit bei Mehrfach-Fragen jede einzelne Frage ihre Top-Treffer bekommt
+  // (statt dass Frage 1 alle Plätze von Frage 4–6 verdrängt!).
+  const maxCandidates = fastMode ? 32 : 42;
   const candidateDocsMap = new Map<
     string,
     FirebaseFirestore.QueryDocumentSnapshot
   >();
   if (keywordSnap && !keywordSnap.empty) {
-    for (const doc of keywordSnap.docs) {
+    for (const doc of keywordSnap.docs.slice(0, 8)) {
       candidateDocsMap.set(doc.id, doc);
     }
   }
-  for (const s of vectorSnaps) {
-    for (const doc of s.docs) {
-      if (!candidateDocsMap.has(doc.id) && candidateDocsMap.size < maxCandidates) {
+  const maxRank = vectorSnaps.reduce((m, s) => Math.max(m, s.docs.length), 0);
+  for (let rank = 0; rank < maxRank && candidateDocsMap.size < maxCandidates; rank++) {
+    for (const s of vectorSnaps) {
+      const doc = s.docs[rank];
+      if (doc && !candidateDocsMap.has(doc.id) && candidateDocsMap.size < maxCandidates) {
         candidateDocsMap.set(doc.id, doc);
       }
     }
@@ -712,26 +716,51 @@ async function fuehreNormChatAus(
 
   const candidateDocs = Array.from(candidateDocsMap.values());
 
+  // Fallback auf das stärkste Modell (Gemini 3.1 Pro), wenn keine Norm-Auszüge vorliegen
   if (candidateDocs.length === 0) {
+    onStatus?.("Keine Norm-Auszüge gefunden – Expertenmodell (Gemini 3.1 Pro) wird zugeschaltet …");
+    const hinweisBanner =
+      "> **Hinweis:** Zu dieser Anfrage liegen keine passenden Auszüge in deiner eigenen Normen-Datenbank vor. " +
+      "Die folgende Antwort wurde automatisch vom stärksten Modell (**Gemini 3.1 Pro**) auf Basis allgemeinen technischen Fachwissens erstellt.\n\n";
+    if (onDelta) onDelta(hinweisBanner);
+    const proSystem =
+      "Du bist ein öffentlich bestellter und vereidigter Bauwesen- & Metallbau-Sachverständiger. " +
+      "Es lagen keine Auszüge aus der eigenen Normen-Datenbank vor. Beantworte jede Frage (Multiple-Choice inkl. Mehrfachauswahl sowie offene Fachfragen) " +
+      "fachlich präzise, vollständig und normgerecht nach aktuellem Stand der Technik (DIN, EN, ISO, VOB, MBO, ASR, DVS, DASt). " +
+      "Verwende KEINEN LaTeX-Code (nur normale Unicode-Zeichen wie ≥, ≤, °C, mm²).";
+    const proPrompt = ocrVolltext
+      ? `Erkannter Text / Fragen aus dem Anhang:\n${ocrVolltext}\n\nAuftrag: ${frage}\n\nAntwort:`
+      : `Frage / Auftrag: ${frage}\n\nAntwort:`;
+    const proGenArgs = {
+      system: proSystem,
+      historie: historie.slice(-6),
+      userPrompt: proPrompt,
+      anhaenge: anhaenge.length > 0 ? anhaenge : undefined,
+      model: GEN_MODEL_PRO,
+      maxOutputTokens: 8192,
+    };
+    const proAntwort = (
+      onDelta
+        ? await generateAnswerStream(proGenArgs, onDelta)
+        : await generateAnswer(proGenArgs)
+    ).trim();
     return {
-      antwort:
-        "Ich habe in der Normen-Bibliothek keine passenden Stellen gefunden. " +
-        "Wenn die Norm hochgeladen ist, prüfe bitte, ob ihre Indexierung abgeschlossen ist.",
+      antwort: `${hinweisBanner}${proAntwort}`,
       quellen: [],
-      modell: fastMode ? GEN_MODEL_FAST : GEN_MODEL_PRO,
+      modell: GEN_MODEL_PRO,
       dauerMs: String(Date.now() - t0),
       anzahlChunks: "0",
     };
   }
 
   // 4) Reranking: Im Standard-Modus via Cross-Encoder (`semantic-ranker-default@latest`),
-  //    im FAST-Modus direkt über Vektor-Rang + lexikalischen Boost + Quellen-Priorität (spart 3–6 s).
+  //    im FAST-Modus direkt über Round-Robin-Vektor-Rang + lexikalischen Boost + Quellen-Priorität.
   const targetTopK = fastMode
     ? suchAnfragen.length > 1
-      ? Math.min(10, Math.max(6, suchAnfragen.length * 2))
-      : 8
+      ? Math.min(18, Math.max(10, suchAnfragen.length * 3))
+      : 10
     : suchAnfragen.length > 1
-      ? Math.min(18, Math.max(FINAL_TOP_K, suchAnfragen.length * 2))
+      ? Math.min(22, Math.max(FINAL_TOP_K, suchAnfragen.length * 3))
       : FINAL_TOP_K;
 
   const tRerank0 = Date.now();
@@ -863,14 +892,13 @@ async function fuehreNormChatAus(
     "5. **Vorlesungsskripte (ALLERLETZTE ZUSATZQUELLE)** — nur heranziehen, wenn weder Stufe 1–3 noch Fachbücher (Stufe 4) eine ausreichende Antwort liefern. Jede Aussage aus einem Vorlesungsskript MUSS ausdrücklich als Vorlesungsskript gekennzeichnet werden (z. B. [Vorlesungsskript: Skript K04 · S. 12]). Bei Widersprüchen hat immer die höhere Rangstufe Vorrang.\n\n" +
     "WICHTIGE REGELN FÜR FRAGEBÖGEN, MULTIPLE-CHOICE- UND OFFENE FRAGEN:\n" +
     "1. Wenn ein Blatt mit einer oder mehreren Fragen fotografiert oder eingegeben wurde, arbeite JEDE Frage der Reihe nach vollständig ab (keine Frage auslassen!).\n" +
-    "2. Bei Multiple-Choice-Fragen: Gib sofort als Kurzantwort die Fragenummer, den/die richtigen Antwortbuchstaben (A, B, C, D...) mit dem Zusatz 'Richtig' und eine ganz kurze Begründung inkl. Quelle an:\n" +
-    "   Format: **Frage <Nr.>: Antwort <A/B/C/...> – Richtig** (<Stichwort/Wortlaut der Option>) – <kurze Begründung in max. 1 Satz> [Norm · S. Seite]\n" +
-    "   (Falls bei einer Frage mehrere Antworten zutreffen oder jede Option bewertet werden soll, nenne alle zutreffenden Buchstaben klar, z.B. **Frage <Nr.>: A = Richtig, B = Falsch, C = Richtig**).\n" +
-    "3. Bei offenen Fragen (Freitextfragen): Gib die Fragenummer und direkt dahinter eine kurze, präzise Antwort auf den Punkt (konkrete Maße, Zahlen, Grenzwerte in 1–2 Sätzen oder knappen Stichpunkten) inkl. Quelle:\n" +
-    "   Format: **Frage <Nr.>:** <Kurze, präzise Antwort auf den Punkt> [Norm · S. Seite]\n" +
-    "4. Zitiere bei jedem Punkt die exakte Quelle in eckigen Klammern exakt wie in der Überschrift angegeben: [Norm · S. Seite].\n" +
+    "2. Bei Multiple-Choice-Fragen: Prüfe JEDE einzelne Antwortoption (A, B, C, D, E, F ...) sorgfältig auf Fangformulierungen ('grundsätzlich', 'immer', 'nur', 'ausschließlich') und Mehrfachantworten (oft sind mehrere Antworten gleichzeitig richtig!). Gib sofort die Fragenummer, alle richtigen Antwortbuchstaben und eine präzise Begründung inkl. Quelle an:\n" +
+    "   Format: **Frage <Nr.>: Antwort <A/B/C/...> – Richtig** (<Stichwort>) – <präzise Begründung in 1–2 Sätzen> [Norm · S. Seite]\n" +
+    "3. Bei offenen Fragen (Freitextfragen): Gib die Fragenummer und direkt dahinter eine fachlich vollständige, prüfungssichere Antwort auf den Punkt (konkrete Maße, Formeln, Grenzwerte, Normbezüge in klaren Stichpunkten oder 2–3 präzisen Sätzen) inkl. Quelle:\n" +
+    "   Format: **Frage <Nr.>:** <Vollständige, präzise Fachantwort> [Norm · S. Seite]\n" +
+    "4. Zitiere bei jedem aus den Auszügen belegten Punkt die exakte Quelle in eckigen Klammern exakt wie in der Überschrift angegeben: [Norm · S. Seite].\n" +
     "5. Falls der Nutzer ein Baustellenfoto/Bauteil ohne Fragebogen geschickt hat, analysiere es präzise anhand der Normen mit Quellenangabe [Norm · S. Seite].\n" +
-    "6. Wenn für eine einzelne Teilfrage auf einem Fragebogen kein direkter Norm-Auszug vorliegt, beantworte auch diese Frage kurz und fachlich korrekt nach geltendem DIN-/VOB-Fachwissen.\n" +
+    "6. KEINE VERWEIGERUNG BEI FEHLENDEN AUSZÜGEN (SEHR WICHTIG!): Schreibe NIEMALS 'Die bereitgestellten Auszüge enthalten keine Informationen...' und lasse KEINE Frage unbeantwortet! Wenn zu einer Frage oder Teilfrage kein passender Auszug aus der eigenen Normen-Datenbank vorliegt, beantworte die Frage trotzdem vollständig und fachlich korrekt nach aktuellem DIN-/EN-/ISO-/VOB-Fachwissen und kennzeichne sie klar mit: **[Allgemeines Fachwissen – nicht aus eigener Normen-Datenbank belegt]**.\n" +
     "7. FORMATIERUNG: Verwende NIEMALS LaTeX-Code (kein $...$, kein \\ge, \\le, ^\\circ, \\text{...}, \\,). Schreibe Einheiten, Werte und Vergleiche immer als normalen Text mit Unicode-Zeichen (z. B. ≥ 1.000 °C, < 1.000 °C, ≤ 3 mm, ± 0,5 mm, µm, m², N/mm²).";
 
   if (fastMode) {
@@ -903,13 +931,45 @@ async function fuehreNormChatAus(
     userPrompt,
     anhaenge: sendImagesInFinalCall ? anhaenge : undefined,
     model: gewaehltesModell,
-    maxOutputTokens: fastMode ? 2400 : 8192,
-    ...(fastMode ? { thinkingBudget: 0 } : {}),
+    maxOutputTokens: fastMode ? 3200 : 8192,
+    // Kleines Thinking-Budget (512) im FAST-Modus: +~1 s, verhindert aber Fangfragen- & Mehrfachauswahl-Fehler!
+    ...(fastMode ? { thinkingBudget: 512 } : {}),
   };
-  const [antwortRaw, urlMap] = await Promise.all([
+  let [antwortRaw, urlMap] = await Promise.all([
     onDelta ? generateAnswerStream(genArgs, onDelta) : generateAnswer(genArgs),
     ladePdfUrls(db, quellen),
   ]);
+
+  // Sicherheitsnetz: Falls im FAST-Modus dennoch Lücken/Verweigerungen auftreten
+  // ("keine Informationen in den Auszügen"), automatisch das stärkste Modell (Gemini 3.1 Pro) zuschalten!
+  const refusalPattern =
+    /(enthalten keine informationen|keine angaben in den auszügen|nicht in den bereitgestellten|liegt kein auszug vor|kann anhand der auszüge nicht)/i;
+  let verwendetesModell = gewaehltesModell;
+  if (fastMode && refusalPattern.test(antwortRaw)) {
+    onStatus?.("Lücken erkannt – Expertenmodell (Gemini 3.1 Pro) ergänzt fehlende Antworten …");
+    const proHeader =
+      "\n\n---\n> **Ergänzung durch Expertenmodell (Gemini 3.1 Pro – allgemeines Fachwissen, nicht aus eigener Normen-Datenbank belegt):**\n\n";
+    if (onDelta) onDelta(proHeader);
+    const proFollowArgs = {
+      system:
+        "Du bist ein öffentlich bestellter und vereidigter Sachverständiger im Bauwesen und Metallbauerhandwerk. " +
+        "Beantworte ausschließlich die Fragen/Teilfragen, die im vorherigen Entwurf mangels Datenbank-Auszügen unbeantwortet blieben, " +
+        "vollständig, präzise und normgerecht (inkl. konkreter Normnummern, Formeln und Grenzwerte). " +
+        "Kennzeichne jede ergänzte Antwort mit [Allgemeines Fachwissen – nicht aus eigener Datenbank belegt]. Kein LaTeX.",
+      userPrompt:
+        `Ursprüngliche Fragen/Anfrage:\n${ocrVolltext || frage}\n\nBisheriger Entwurf mit Lücken:\n${antwortRaw}\n\nErgänze nun alle fehlenden/unbeantworteten Fragen präzise:`,
+      model: GEN_MODEL_PRO,
+      maxOutputTokens: 4096,
+    };
+    const proErgaenzung = (
+      onDelta
+        ? await generateAnswerStream(proFollowArgs, onDelta)
+        : await generateAnswer(proFollowArgs)
+    ).trim();
+    antwortRaw = `${antwortRaw.trim()}${proHeader}${proErgaenzung}`;
+    verwendetesModell = `${gewaehltesModell} + ${GEN_MODEL_PRO}`;
+  }
+
   const genMs = Date.now() - tGen0;
   const antwort = antwortRaw.trim();
   const relevanteQuellen = filterUndAnreichernQuellen(quellen, antwort, urlMap);
@@ -921,6 +981,7 @@ async function fuehreNormChatAus(
     queries: suchAnfragen.length,
     chunks: scoredDocs.length,
     sendImagesInFinalCall,
+    verwendetesModell,
     ocrMs,
     embedMs,
     searchMs,
@@ -932,7 +993,7 @@ async function fuehreNormChatAus(
   return {
     antwort,
     quellen: relevanteQuellen,
-    modell: gewaehltesModell,
+    modell: verwendetesModell,
     dauerMs: String(totalMs),
     anzahlChunks: String(scoredDocs.length),
   };
