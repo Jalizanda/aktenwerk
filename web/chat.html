@@ -753,13 +753,12 @@
       min-height: 0;
       background: #111827;
       display: flex;
-      align-items: center;
-      justify-content: center;
       overflow: auto;
       padding: 8px;
       -webkit-overflow-scrolling: touch;
     }
     .img-dlg-body img {
+      margin: auto;
       max-width: 100%;
       max-height: 76dvh;
       width: auto;
@@ -1039,7 +1038,7 @@
 
     // State
     let currentUser = null;
-    let userOrgId = '9nqw2lD3tKwI4cWYD1S9';
+    let userOrgId = '';
     let chats = [];
     let activeChatId = null;
     let history = [];
@@ -1048,6 +1047,22 @@
     let isLoading = false;
     let loadingStatusText = '';
     let reqGeneration = 0;
+    let activeStreamCtrl = null;
+
+    // Strenge URL-Validierung gegen Stored XSS (nur https: oder erlaubte Raster-Data-Images)
+    function sanitizeHrefUrl(rawUrl, { allowDataImage = false } = {}) {
+      if (!rawUrl || typeof rawUrl !== 'string') return null;
+      const trimmed = rawUrl.trim();
+      if (!trimmed) return null;
+      if (allowDataImage && /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+        return trimmed;
+      }
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:') return parsed.href;
+      } catch (_) {}
+      return null;
+    }
 
     // DOM
     const $ = (id) => document.getElementById(id);
@@ -1123,9 +1138,10 @@
       currentUser = user;
       if (user) {
         loginScreen.classList.remove('show');
-        loadUserOrgId(user.uid);
+        await loadUserOrgId(user.uid);
         loadChatList();
       } else {
+        userOrgId = '';
         loginScreen.classList.add('show');
       }
     });
@@ -1135,9 +1151,17 @@
         const snap = await getDoc(doc(db, 'users', uid));
         const data = snap.exists() ? snap.data() : null;
         const orgId = data?.activeOrgId || data?.defaultOrgId || (Array.isArray(data?.orgIds) ? data.orgIds[0] : null);
-        if (orgId && typeof orgId === 'string') userOrgId = orgId;
-      } catch (_) {
-        // Keep default orgId
+        if (orgId && typeof orgId === 'string') {
+          userOrgId = orgId;
+          return;
+        }
+        // Fallback: Mitgliedschaften aus Subcollection users/{uid}/memberships lesen
+        const memSnap = await getDocs(query(collection(db, 'users', uid, 'memberships'), limit(1)));
+        if (!memSnap.empty) {
+          userOrgId = memSnap.docs[0].id;
+        }
+      } catch (e) {
+        console.warn('[chat] loadUserOrgId fehlgeschlagen:', e);
       }
     }
 
@@ -1343,11 +1367,20 @@
       historyDialog.close();
     });
 
+    function abortActiveStream() {
+      if (activeStreamCtrl) {
+        try { activeStreamCtrl.abort(); } catch (_) {}
+        activeStreamCtrl = null;
+      }
+    }
+
     function startNewChat() {
+      abortActiveStream();
       reqGeneration++;
       activeChatId = null;
       history = [];
       isLoading = false;
+      loadingStatusText = '';
       sendBtn.disabled = false;
       clearError();
       renderChatSelect();
@@ -1356,9 +1389,11 @@
     newChatBtn.addEventListener('click', startNewChat);
 
     function openChat(chat) {
+      abortActiveStream();
       reqGeneration++;
       activeChatId = chat.id;
       isLoading = false;
+      loadingStatusText = '';
       sendBtn.disabled = false;
       clearError();
       try {
@@ -1380,7 +1415,7 @@
     }
 
     async function ensureAttachmentUploaded(chatId, att) {
-      if (att.storageUrl || !att.base64Data || !currentUser) return;
+      if (att.storageUrl || !att.base64Data || !currentUser || !userOrgId) return;
       try {
         const safeName = (att.dateiname || 'Foto.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
         const path = `organizations/${userOrgId}/norm_chat_attachments/${chatId}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${safeName}`;
@@ -1389,25 +1424,46 @@
         await uploadBytes(fileRef, blob, { contentType: att.mimeType || 'image/jpeg' });
         att.storageUrl = await getDownloadURL(fileRef);
         att.storagePath = path;
-      } catch (_) {
-        // Fallback: keep base64Data locally if Storage upload is unavailable
+      } catch (e) {
+        console.warn('[chat] Storage-Upload fehlgeschlagen:', e);
       }
     }
 
     async function saveChatToFirestore() {
       try {
+        // Snapshot von ID, Generation, Titel & Verlauf VOR dem ersten await einfrieren,
+        // damit ein Chat-Wechsel während des Uploads niemals den falschen Chat überschreibt.
+        const savedGen = reqGeneration;
         const id = activeChatId || Date.now();
-        const firstUser = history.find((m) => m.rolle === 'user' && (m.text || '').trim());
-        const rawTitle = (firstUser?.text || 'Normen-Chat').trim();
-        const titel = rawTitle.length > 80 ? rawTitle.slice(0, 77) + '…' : rawTitle;
+        const existingChat = chats.find((c) => c.id === id);
+        let titel = existingChat?.titel ? String(existingChat.titel).trim() : '';
+        if (!titel) {
+          const firstUser = history.find((m) => m.rolle === 'user' && (m.text || '').trim());
+          const rawTitle = (firstUser?.text || 'Normen-Chat').trim();
+          titel = rawTitle.length > 80 ? rawTitle.slice(0, 77) + '…' : rawTitle;
+        }
+        const historySnapshot = history.map((m) => ({
+          ...m,
+          anhaenge: (m.anhaenge || []).map((a) => ({ ...a })),
+        }));
 
         // Upload any new attachments to Firebase Storage so chats with many photos
         // stay lightweight and photos remain permanently viewable in previous chats.
         const uploadJobs = [];
-        for (const m of history) {
-          for (const a of m.anhaenge || []) {
+        for (let mi = 0; mi < historySnapshot.length; mi++) {
+          const snapAtts = historySnapshot[mi].anhaenge || [];
+          const liveAtts = (history[mi] && history[mi].anhaenge) || [];
+          for (let ai = 0; ai < snapAtts.length; ai++) {
+            const a = snapAtts[ai];
             if (!a.storageUrl && a.base64Data) {
-              uploadJobs.push(ensureAttachmentUploaded(id, a));
+              uploadJobs.push(
+                ensureAttachmentUploaded(id, a).then(() => {
+                  if (a.storageUrl && liveAtts[ai] && savedGen === reqGeneration) {
+                    liveAtts[ai].storageUrl = a.storageUrl;
+                    liveAtts[ai].storagePath = a.storagePath;
+                  }
+                })
+              );
             }
           }
         }
@@ -1416,7 +1472,7 @@
         }
 
         // Strip inline base64Data for attachments that are safely stored in Storage
-        let toSave = history.map((m) => ({
+        let toSave = historySnapshot.map((m) => ({
           ...m,
           anhaenge: (m.anhaenge || []).map((a) => {
             if (a.storageUrl) {
@@ -1457,14 +1513,16 @@
           },
           { merge: true }
         );
-        activeChatId = id;
         const existingIdx = chats.findIndex((c) => c.id === id);
         const entry = { id, titel, nachrichtenJson: jsonStr, updatedAt: new Date() };
         if (existingIdx >= 0) chats.splice(existingIdx, 1);
         chats.unshift(entry);
-        renderChatSelect();
-      } catch (_) {
-        // Best effort
+        if (savedGen === reqGeneration) {
+          activeChatId = id;
+          renderChatSelect();
+        }
+      } catch (e) {
+        console.warn('[chat] saveChatToFirestore fehlgeschlagen:', e);
       }
     }
 
@@ -1591,6 +1649,7 @@
     // falls back to system camera only if getUserMedia is unavailable/denied)
     let camStream = null;
     let camFacing = 'environment';
+    let camReqId = 0;
 
     async function openInlineCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -1598,18 +1657,24 @@
         cameraInput.click();
         return;
       }
+      const myReqId = ++camReqId;
       try {
         stopInlineCamera();
-        camStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: camFacing }, width: { ideal: 1600 }, height: { ideal: 1200 } },
           audio: false,
         });
+        if (myReqId !== camReqId) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        camStream = stream;
         cameraVideo.srcObject = camStream;
         await cameraVideo.play();
         cameraFloat.classList.add('show');
       } catch (_) {
-        cameraInput.value = '';
-        cameraInput.click();
+        stopInlineCamera();
+        showError('Inline-Kamera nicht verfügbar – nutze stattdessen den Datei-/Foto-Button.');
       }
     }
 
@@ -1621,6 +1686,11 @@
       cameraVideo.srcObject = null;
       cameraFloat.classList.remove('show');
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopInlineCamera();
+    });
+    window.addEventListener('pagehide', stopInlineCamera);
 
     cameraBtn.addEventListener('click', openInlineCamera);
     $('camCloseBtn').addEventListener('click', stopInlineCamera);
@@ -1775,14 +1845,17 @@
               btn.addEventListener('click', () => openImageDialog(imgSrc, a.dateiname || 'Foto'));
               thumbs.appendChild(btn);
             } else if (a.storageUrl) {
-              const link = document.createElement('a');
-              link.className = 'msg-file-pill';
-              link.href = a.storageUrl;
-              link.target = '_blank';
-              link.rel = 'noopener';
-              link.style.textDecoration = 'none';
-              link.textContent = '📎 ' + (a.dateiname || 'Anhang');
-              thumbs.appendChild(link);
+              const safeHref = sanitizeHrefUrl(a.storageUrl);
+              if (safeHref) {
+                const link = document.createElement('a');
+                link.className = 'msg-file-pill';
+                link.href = safeHref;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.style.textDecoration = 'none';
+                link.textContent = '📎 ' + (a.dateiname || 'Anhang');
+                thumbs.appendChild(link);
+              }
             } else {
               const pill = document.createElement('span');
               pill.className = 'msg-file-pill';
@@ -1815,14 +1888,17 @@
             chip.addEventListener('click', () => openSourceDialog(q));
 
             if (q.storageUrl) {
-              const pdfLink = document.createElement('a');
-              pdfLink.className = 'pdf-btn';
-              pdfLink.textContent = 'PDF';
-              pdfLink.href = `${q.storageUrl}${q.page ? '#page=' + q.page : ''}`;
-              pdfLink.target = '_blank';
-              pdfLink.rel = 'noopener';
-              pdfLink.addEventListener('click', (e) => e.stopPropagation());
-              chip.appendChild(pdfLink);
+              const safePdfHref = sanitizeHrefUrl(q.storageUrl);
+              if (safePdfHref) {
+                const pdfLink = document.createElement('a');
+                pdfLink.className = 'pdf-btn';
+                pdfLink.textContent = 'PDF';
+                pdfLink.href = `${safePdfHref}${q.page ? '#page=' + encodeURIComponent(String(q.page)) : ''}`;
+                pdfLink.target = '_blank';
+                pdfLink.rel = 'noopener noreferrer';
+                pdfLink.addEventListener('click', (e) => e.stopPropagation());
+                chip.appendChild(pdfLink);
+              }
             }
             srcWrap.appendChild(chip);
           }
@@ -1851,13 +1927,14 @@
 
     // Image Lightbox Dialog
     function openImageDialog(src, filename) {
-      if (!src) return;
+      const safeSrc = sanitizeHrefUrl(src, { allowDataImage: true });
+      if (!safeSrc) return;
       imgDlgTitle.textContent = filename || 'Foto';
-      imgDlgPreview.src = src;
+      imgDlgPreview.src = safeSrc;
       imgDlgPreview.alt = filename || 'Foto-Vorschau';
       imgDlgPreview.classList.remove('zoomed');
       imgDlgZoomBtn.textContent = 'Vergrößern';
-      imgDlgDownloadBtn.href = src;
+      imgDlgDownloadBtn.href = safeSrc;
       imgDlgDownloadBtn.download = filename || 'Foto.jpg';
       imageDialog.showModal();
     }
@@ -1891,9 +1968,11 @@
       $('dlgSubtitle').textContent = q.titel || '';
       $('dlgSnippet').textContent = (q.snippet || '').trim() || '(Kein Textauszug verfügbar)';
       const pdfBtn = $('dlgPdfBtn');
-      if (q.storageUrl) {
+      const safeDlgPdfHref = sanitizeHrefUrl(q.storageUrl);
+      if (safeDlgPdfHref) {
         pdfBtn.style.display = '';
-        pdfBtn.href = `${q.storageUrl}${q.page ? '#page=' + q.page : ''}`;
+        pdfBtn.href = `${safeDlgPdfHref}${q.page ? '#page=' + encodeURIComponent(String(q.page)) : ''}`;
+        pdfBtn.rel = 'noopener noreferrer';
         pdfBtn.textContent = q.page ? `PDF auf S. ${q.page} öffnen` : 'PDF öffnen';
       } else {
         pdfBtn.style.display = 'none';
@@ -1989,8 +2068,14 @@
         // Direkt über Cloud Run (cors: true) aufrufen, um das harte 60-s-Timeout
         // des Firebase-Hosting-Proxys (/api/normChat) bei mehreren Fotos zu umgehen.
         const NORM_CHAT_URL = 'https://normchathttp-ej6fczj3la-ew.a.run.app';
+        abortActiveStream();
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 118000);
+        activeStreamCtrl = ctrl;
+        let idleTimer = setTimeout(() => ctrl.abort(), 118000);
+        const resetIdleTimer = () => {
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => ctrl.abort(), 45000);
+        };
 
         let res;
         try {
@@ -2003,131 +2088,141 @@
             body: bodyStr,
             signal: ctrl.signal,
           });
-        } finally {
-          clearTimeout(timer);
-        }
 
-        if (!res.ok) {
-          const errBody = await res.text();
-          if (errBody.trimStart().startsWith('<')) {
-            throw new Error(
-              `Server-Zeitüberschreitung (${res.status}). Bitte versuche es mit 1–3 Bildern gleichzeitig erneut.`
-            );
+          if (!res.ok) {
+            const errBody = await res.text();
+            if (errBody.trimStart().startsWith('<')) {
+              throw new Error(
+                `Server-Zeitüberschreitung (${res.status}). Bitte versuche es mit 1–3 Bildern gleichzeitig erneut.`
+              );
+            }
+            throw new Error(`Server-Fehler (${res.status}): ${errBody.slice(0, 300)}`);
           }
-          throw new Error(`Server-Fehler (${res.status}): ${errBody.slice(0, 300)}`);
-        }
 
-        // Live-SSE-Stream lesen (text/event-stream: ungepuffertes Live-Streaming über Cloud Run)
-        const contentType = res.headers.get('content-type') || '';
-        if ((contentType.includes('text/event-stream') || contentType.includes('application/x-ndjson')) && res.body) {
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buf = '';
-          let streamedMsg = null;
-          let finalData = null;
-          let rafPending = false;
+          // Live-SSE-Stream lesen (text/event-stream: ungepuffertes Live-Streaming über Cloud Run)
+          const contentType = res.headers.get('content-type') || '';
+          if ((contentType.includes('text/event-stream') || contentType.includes('application/x-ndjson')) && res.body) {
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            let streamedMsg = null;
+            let finalData = null;
+            let rafPending = false;
 
-          const scheduleRender = () => {
-            if (rafPending) return;
-            rafPending = true;
-            requestAnimationFrame(() => {
-              rafPending = false;
-              if (generation === reqGeneration) renderMessages();
-            });
-          };
+            const scheduleRender = () => {
+              if (rafPending) return;
+              rafPending = true;
+              requestAnimationFrame(() => {
+                rafPending = false;
+                if (generation === reqGeneration) renderMessages();
+              });
+            };
 
-          const handleEvent = (ev) => {
-            if (generation !== reqGeneration || !ev || typeof ev !== 'object') return;
-            if (ev.type === 'status' && ev.text) {
-              loadingStatusText = ev.text;
-              const el = $('liveStatusText');
-              if (el) {
-                el.textContent = ev.text;
-              } else {
+            const handleEvent = (ev) => {
+              if (generation !== reqGeneration || !ev || typeof ev !== 'object') return;
+              if (ev.type === 'status' && ev.text) {
+                loadingStatusText = ev.text;
+                const el = $('liveStatusText');
+                if (el) {
+                  el.textContent = ev.text;
+                } else {
+                  scheduleRender();
+                }
+              } else if (ev.type === 'delta' && ev.text) {
+                if (!streamedMsg) {
+                  streamedMsg = {
+                    rolle: 'assistant',
+                    text: '',
+                    quellen: [],
+                    zeit: new Date().toISOString(),
+                  };
+                  history.push(streamedMsg);
+                  loadingStatusText = '';
+                  isLoading = false;
+                }
+                streamedMsg.text += ev.text;
                 scheduleRender();
+              } else if (ev.type === 'done') {
+                finalData = ev;
+              } else if (ev.type === 'error') {
+                throw new Error(ev.message || 'Unbekannter Server-Fehler');
               }
-            } else if (ev.type === 'delta' && ev.text) {
+            };
+
+            const processLine = (rawLine) => {
+              const line = rawLine.trim();
+              if (!line || line.startsWith(':')) return;
+              const payload = line.startsWith('data:') ? line.slice(5).trim() : line;
+              if (!payload || payload === '[DONE]') return;
+              let ev;
+              try {
+                ev = JSON.parse(payload);
+              } catch (_) {
+                return;
+              }
+              handleEvent(ev);
+            };
+
+            try {
+              resetIdleTimer();
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                resetIdleTimer();
+                buf += decoder.decode(value, { stream: true });
+                let nl;
+                while ((nl = buf.indexOf('\n')) !== -1) {
+                  processLine(buf.slice(0, nl));
+                  buf = buf.slice(nl + 1);
+                }
+              }
+              buf += decoder.decode();
+              if (buf.trim()) processLine(buf);
+            } finally {
+              reader.cancel().catch(() => {});
+            }
+
+            if (generation !== reqGeneration) return;
+            if (!finalData) {
+              if (!streamedMsg) {
+                throw new Error('Keine Antwort vom Server erhalten. Bitte erneut senden.');
+              }
+              streamedMsg.text += '\n\n*(Hinweis: Verbindung wurde vor Abschluss der Antwort unterbrochen – Text evtl. unvollständig.)*';
+              renderMessages();
+            } else {
               if (!streamedMsg) {
                 streamedMsg = {
                   rolle: 'assistant',
-                  text: '',
-                  quellen: [],
+                  text: finalData.antwort || '',
+                  quellen: Array.isArray(finalData.quellen) ? finalData.quellen : [],
                   zeit: new Date().toISOString(),
                 };
                 history.push(streamedMsg);
-                loadingStatusText = '';
-                isLoading = false;
+              } else {
+                if (finalData.antwort) streamedMsg.text = finalData.antwort;
+                streamedMsg.quellen = Array.isArray(finalData.quellen) ? finalData.quellen : [];
               }
-              streamedMsg.text += ev.text;
-              scheduleRender();
-            } else if (ev.type === 'done') {
-              finalData = ev;
-            } else if (ev.type === 'error') {
-              throw new Error(ev.message || 'Unbekannter Server-Fehler');
             }
-          };
-
-          const processLine = (rawLine) => {
-            const line = rawLine.trim();
-            if (!line || line.startsWith(':')) return;
-            const payload = line.startsWith('data:') ? line.slice(5).trim() : line;
-            if (!payload || payload === '[DONE]') return;
-            let ev;
-            try {
-              ev = JSON.parse(payload);
-            } catch (_) {
-              return;
-            }
-            handleEvent(ev);
-          };
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            let nl;
-            while ((nl = buf.indexOf('\n')) !== -1) {
-              processLine(buf.slice(0, nl));
-              buf = buf.slice(nl + 1);
-            }
-          }
-          if (buf.trim()) processLine(buf);
-
-          if (generation !== reqGeneration) return;
-          if (!finalData) {
-            if (!streamedMsg) {
-              throw new Error('Keine Antwort vom Server erhalten. Bitte erneut senden.');
-            }
+            saveChatToFirestore();
           } else {
-            if (!streamedMsg) {
-              streamedMsg = {
-                rolle: 'assistant',
-                text: finalData.antwort || '',
-                quellen: Array.isArray(finalData.quellen) ? finalData.quellen : [],
-                zeit: new Date().toISOString(),
-              };
-              history.push(streamedMsg);
-            } else {
-              if (finalData.antwort) streamedMsg.text = finalData.antwort;
-              streamedMsg.quellen = Array.isArray(finalData.quellen) ? finalData.quellen : [];
+            const data = await res.json();
+            if (data && data.error) {
+              throw new Error(data.message || String(data.error));
             }
-          }
-          saveChatToFirestore();
-        } else {
-          const data = await res.json();
-          if (data && data.error) {
-            throw new Error(data.message || String(data.error));
-          }
-          if (generation !== reqGeneration) return;
+            if (generation !== reqGeneration) return;
 
-          history.push({
-            rolle: 'assistant',
-            text: data.antwort || '',
-            quellen: Array.isArray(data.quellen) ? data.quellen : [],
-            zeit: new Date().toISOString(),
-          });
+            history.push({
+              rolle: 'assistant',
+              text: data.antwort || '',
+              quellen: Array.isArray(data.quellen) ? data.quellen : [],
+              zeit: new Date().toISOString(),
+            });
 
-          saveChatToFirestore();
+            saveChatToFirestore();
+          }
+        } finally {
+          clearTimeout(idleTimer);
+          if (activeStreamCtrl === ctrl) activeStreamCtrl = null;
         }
       } catch (err) {
         if (generation === reqGeneration) {

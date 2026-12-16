@@ -252,11 +252,13 @@ class _KiGutachtenWizardDialogState
         final gmExtras = AuftragGmExtras.fromExtras(auftrag.extras);
         _streitwertCtrl.text =
             (gmExtras.streitwert != null && gmExtras.streitwert! > 0)
-                ? gmExtras.streitwert!.toStringAsFixed(2)
+                ? gmExtras.streitwert!.toStringAsFixed(2).replaceAll('.', ',')
                 : '';
         _vorschussCtrl.text =
             (auftrag.kostenvorschuss != null && auftrag.kostenvorschuss! > 0)
-                ? auftrag.kostenvorschuss!.toStringAsFixed(2)
+                ? auftrag.kostenvorschuss!
+                    .toStringAsFixed(2)
+                    .replaceAll('.', ',')
                 : '';
         if (auftrag.beweisbeschluss1 != null) {
           final d = auftrag.beweisbeschluss1!;
@@ -385,7 +387,7 @@ class _KiGutachtenWizardDialogState
       type: FileType.custom,
       allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
     );
-    if (res == null || res.files.isEmpty) return;
+    if (!mounted || res == null || res.files.isEmpty) return;
     setState(() {
       for (final f in res.files) {
         final bytes = f.bytes;
@@ -409,7 +411,7 @@ class _KiGutachtenWizardDialogState
       withData: true,
       type: FileType.image,
     );
-    if (res == null || res.files.isEmpty) return;
+    if (!mounted || res == null || res.files.isEmpty) return;
     setState(() {
       for (final f in res.files) {
         final bytes = f.bytes;
@@ -528,10 +530,11 @@ class _KiGutachtenWizardDialogState
     _richterCtrl.text = s.richter;
     _klaegerCtrl.text = s.klaeger;
     _beklagterCtrl.text = s.beklagter;
-    _streitwertCtrl.text =
-        (s.streitwert != null && s.streitwert! > 0) ? s.streitwert!.toStringAsFixed(2) : '';
+    _streitwertCtrl.text = (s.streitwert != null && s.streitwert! > 0)
+        ? s.streitwert!.toStringAsFixed(2).replaceAll('.', ',')
+        : '';
     _vorschussCtrl.text = (s.kostenvorschuss != null && s.kostenvorschuss! > 0)
-        ? s.kostenvorschuss!.toStringAsFixed(2)
+        ? s.kostenvorschuss!.toStringAsFixed(2).replaceAll('.', ',')
         : '';
     _beweisbeschlussDatumCtrl.text = s.beweisbeschlussVom;
     _objektStrasseCtrl.text = s.objektStrasse;
@@ -699,6 +702,7 @@ class _KiGutachtenWizardDialogState
   Future<void> _ladeMustergutachtenInWizard() async {
     final db = ref.read(appDatabaseProvider);
     final alleGutachten = await db.select(db.gutachten).get();
+    if (!mounted) return;
     final musterGutachten = alleGutachten
             .where((g) =>
                 (g.nummer ?? '').contains('0001') ||
@@ -713,6 +717,7 @@ class _KiGutachtenWizardDialogState
         _selectedAuftragId = musterGutachten.auftragId;
       });
       await _loadExistingFilesFromAkte(musterGutachten.auftragId!);
+      if (!mounted) return;
       final abschnitte = abschnitteFromJson(musterGutachten.abschnitteJson);
       for (final entry in abschnitte.entries) {
         final ctrl = _abschnittCtrls[entry.key];
@@ -812,12 +817,8 @@ class _KiGutachtenWizardDialogState
           .toList();
       final beweisfragenJsonStr = encodeBeweisfragen(beweisfragenList);
 
-      final streitwertVal = double.tryParse(
-        _streitwertCtrl.text.replaceAll('.', '').replaceAll(',', '.').trim(),
-      );
-      final vorschussVal = double.tryParse(
-        _vorschussCtrl.text.replaceAll('.', '').replaceAll(',', '.').trim(),
-      );
+      final streitwertVal = parseGermanOrIsoDouble(_streitwertCtrl.text);
+      final vorschussVal = parseGermanOrIsoDouble(_vorschussCtrl.text);
       final beschlussDatum =
           DateTime.tryParse(_beweisbeschlussDatumCtrl.text.trim());
 
@@ -2213,6 +2214,7 @@ class _KiGutachtenWizardDialogState
                 else
                   for (var i = 0; i < _beweisfragen.length; i++)
                     Padding(
+                      key: ObjectKey(_beweisfragen[i]),
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2530,6 +2532,7 @@ class _KiGutachtenWizardDialogState
                   for (final e in _abschnittCtrls.entries) e.key: e.value.text,
                 },
                 onAbschnitteAktualisiert: (geaendert) {
+                  if (!mounted) return;
                   setState(() {
                     for (final e in geaendert.entries) {
                       final ctrl = _abschnittCtrls[e.key];

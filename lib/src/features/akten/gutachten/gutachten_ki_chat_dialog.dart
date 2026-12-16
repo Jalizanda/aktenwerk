@@ -15,6 +15,7 @@ class _ChatTurn {
     required this.text,
     this.geaenderteKeys = const [],
     this.vorherSnapshot,
+    this.vorherRichDeltas,
     this.fotoNamen = const [],
   });
 
@@ -22,6 +23,7 @@ class _ChatTurn {
   final String text;
   final List<String> geaenderteKeys;
   final Map<String, String>? vorherSnapshot;
+  final Map<String, String>? vorherRichDeltas;
   final List<String> fotoNamen;
 }
 
@@ -32,6 +34,8 @@ Future<void> showGutachtenKiChatDialog(
   required Map<String, String> Function() getAktuelleAbschnitte,
   required void Function(Map<String, String> geaenderteAbschnitte)
       onAbschnitteAktualisiert,
+  Map<String, String> Function()? getRichDeltas,
+  void Function(Map<String, String> restoredRichDeltas)? onRestoreRichDeltas,
   String? objektKontext,
 }) {
   return showDialog<void>(
@@ -40,6 +44,8 @@ Future<void> showGutachtenKiChatDialog(
     builder: (_) => _GutachtenKiChatDialog(
       getAktuelleAbschnitte: getAktuelleAbschnitte,
       onAbschnitteAktualisiert: onAbschnitteAktualisiert,
+      getRichDeltas: getRichDeltas,
+      onRestoreRichDeltas: onRestoreRichDeltas,
       objektKontext: objektKontext,
     ),
   );
@@ -49,12 +55,17 @@ class _GutachtenKiChatDialog extends ConsumerStatefulWidget {
   const _GutachtenKiChatDialog({
     required this.getAktuelleAbschnitte,
     required this.onAbschnitteAktualisiert,
+    this.getRichDeltas,
+    this.onRestoreRichDeltas,
     this.objektKontext,
   });
 
   final Map<String, String> Function() getAktuelleAbschnitte;
   final void Function(Map<String, String> geaenderteAbschnitte)
       onAbschnitteAktualisiert;
+  final Map<String, String> Function()? getRichDeltas;
+  final void Function(Map<String, String> restoredRichDeltas)?
+      onRestoreRichDeltas;
   final String? objektKontext;
 
   @override
@@ -98,7 +109,7 @@ class _GutachtenKiChatDialogState
       withData: true,
       type: FileType.image,
     );
-    if (res == null || res.files.isEmpty) return;
+    if (!mounted || res == null || res.files.isEmpty) return;
     setState(() {
       for (final f in res.files) {
         final Uint8List? bytes = f.bytes;
@@ -172,23 +183,69 @@ class _GutachtenKiChatDialogState
         },
       );
 
-      // Vorher-Snapshot der geänderten Abschnitte für 1-Klick-Undo merken
+      if (!mounted) return;
+
+      // Vorher-Snapshot der geänderten Abschnitte (inkl. Rich-Deltas) für 1-Klick-Undo merken
+      final aktuelleRichDeltas = widget.getRichDeltas?.call() ?? const {};
       final vorher = <String, String>{};
+      final vorherRich = <String, String>{};
+      final betroffeneBildAbschnitte = <String>[];
       for (final key in result.geaenderteAbschnitte.keys) {
         vorher[key] = aktuelleAbschnitte[key] ?? '';
+        final rd = aktuelleRichDeltas[key];
+        if (rd != null && rd.isNotEmpty) {
+          vorherRich[key] = rd;
+          if (rd.contains('"image"')) {
+            betroffeneBildAbschnitte.add(_labelForKey(key));
+          }
+        }
       }
 
-      if (result.geaenderteAbschnitte.isNotEmpty) {
+      var uebernehmen = true;
+      if (betroffeneBildAbschnitte.isNotEmpty) {
+        uebernehmen = (await showDialog<bool>(
+              context: context,
+              useRootNavigator: true,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Rich-Text / Bilder überschreiben?'),
+                content: Text(
+                  'Die folgenden Abschnitte enthalten Formatierungen oder eingebettete Bilder aus dem Rich-Text-Editor:\n\n'
+                  '• ${betroffeneBildAbschnitte.join('\n• ')}\n\n'
+                  'Wenn die KI-Änderung übernommen wird, werden diese Abschnitte als Klartext gespeichert '
+                  '(du kannst die Änderung anschließend per „Rückgängig“ komplett inkl. Bildern wiederherstellen).',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: const Text('Nicht überschreiben'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Trotzdem übernehmen'),
+                  ),
+                ],
+              ),
+            )) ??
+            false;
+        if (!mounted) return;
+      }
+
+      if (uebernehmen && result.geaenderteAbschnitte.isNotEmpty) {
         widget.onAbschnitteAktualisiert(result.geaenderteAbschnitte);
       }
 
-      if (!mounted) return;
       setState(() {
         _turns.add(_ChatTurn(
           rolle: 'assistant',
-          text: result.zusammenfassung,
-          geaenderteKeys: result.geaenderteAbschnitte.keys.toList(),
-          vorherSnapshot: vorher.isNotEmpty ? vorher : null,
+          text: uebernehmen
+              ? result.zusammenfassung
+              : '${result.zusammenfassung}\n\n(Hinweis: Änderung wurde wegen eingebetteter Bilder nicht übernommen.)',
+          geaenderteKeys:
+              uebernehmen ? result.geaenderteAbschnitte.keys.toList() : const [],
+          vorherSnapshot:
+              uebernehmen && vorher.isNotEmpty ? vorher : null,
+          vorherRichDeltas:
+              uebernehmen && vorherRich.isNotEmpty ? vorherRich : null,
         ));
       });
       _scrollToBottom();
@@ -215,6 +272,9 @@ class _GutachtenKiChatDialogState
     final snap = turn.vorherSnapshot;
     if (snap == null || snap.isEmpty) return;
     widget.onAbschnitteAktualisiert(snap);
+    if (turn.vorherRichDeltas != null && turn.vorherRichDeltas!.isNotEmpty) {
+      widget.onRestoreRichDeltas?.call(turn.vorherRichDeltas!);
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(

@@ -136,6 +136,7 @@ export async function rerankCandidates(
         "X-Goog-User-Project": PROJECT_ID,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) {
       return candidates.slice(0, topN).map((c, idx) => ({
@@ -290,14 +291,11 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
   };
 
   const requestedModel = args.model ?? GEN_MODEL_FAST;
-  const targets: { model: string; location: string }[] = [];
+  const rawTargets: { model: string; location: string }[] = [];
 
   if (requestedModel.startsWith("gemini-3")) {
-    targets.push({ model: requestedModel, location: "global" });
-    if (requestedModel !== GEN_MODEL_FAST) {
-      targets.push({ model: GEN_MODEL_FAST, location: "global" });
-    }
-    targets.push(
+    rawTargets.push(
+      { model: requestedModel, location: "global" },
       { model: GEN_MODEL_FALLBACK, location: GEN_LOCATION },
       { model: GEN_MODEL_FALLBACK, location: "europe-west4" },
       { model: GEN_MODEL_FALLBACK, location: "global" }
@@ -306,9 +304,16 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
     for (const loc of Array.from(
       new Set([GEN_LOCATION, "europe-west4", "europe-west3", "global"])
     )) {
-      targets.push({ model: requestedModel, location: loc });
+      rawTargets.push({ model: requestedModel, location: loc });
     }
   }
+  const seenTargetKeys = new Set<string>();
+  const targets = rawTargets.filter((t) => {
+    const k = `${t.model}@${t.location}`;
+    if (seenTargetKeys.has(k)) return false;
+    seenTargetKeys.add(k);
+    return true;
+  });
 
   let lastStatus = 0;
   let lastErrText = "";
@@ -321,20 +326,39 @@ export async function generateAnswer(args: AnswerArgs): Promise<string> {
         : `${loc}-aiplatform.googleapis.com`;
     const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${loc}/publishers/google/models/${model}:generateContent`;
 
-    // Bis zu 2 Versuche pro Ziel bei 429/503/500
+    // Bis zu 2 Versuche pro Ziel bei 429/503/500 oder Netzwerkfehler
     for (let attempt = 0; attempt < 2; attempt++) {
-      const auth = await getAuthHeader(attempt > 0);
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { Authorization: auth, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      let resp: Response;
+      try {
+        const auth = await getAuthHeader(attempt > 0);
+        resp = await fetch(url, {
+          method: "POST",
+          headers: { Authorization: auth, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(65_000),
+        });
+      } catch (netErr) {
+        lastStatus = 0;
+        lastErrText = netErr instanceof Error ? netErr.message : String(netErr);
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        break;
+      }
       if (resp.ok) {
         const data = (await resp.json()) as {
-          candidates?: { content?: { parts?: { text?: string }[] } }[];
+          candidates?: {
+            content?: { parts?: { text?: string; thought?: boolean }[] };
+          }[];
         };
         const cand = data.candidates?.[0];
-        return cand?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+        return (
+          cand?.content?.parts
+            ?.filter((p) => !p.thought)
+            .map((p) => p.text ?? "")
+            .join("") ?? ""
+        );
       }
 
       lastStatus = resp.status;
@@ -421,13 +445,10 @@ export async function generateAnswerStream(
   };
 
   const requestedModel = args.model ?? GEN_MODEL_FAST;
-  const targets: { model: string; location: string }[] = [];
+  const rawTargets: { model: string; location: string }[] = [];
   if (requestedModel.startsWith("gemini-3")) {
-    targets.push({ model: requestedModel, location: "global" });
-    if (requestedModel !== GEN_MODEL_FAST) {
-      targets.push({ model: GEN_MODEL_FAST, location: "global" });
-    }
-    targets.push(
+    rawTargets.push(
+      { model: requestedModel, location: "global" },
       { model: GEN_MODEL_FALLBACK, location: GEN_LOCATION },
       { model: GEN_MODEL_FALLBACK, location: "europe-west4" },
       { model: GEN_MODEL_FALLBACK, location: "global" }
@@ -436,9 +457,16 @@ export async function generateAnswerStream(
     for (const loc of Array.from(
       new Set([GEN_LOCATION, "europe-west4", "europe-west3", "global"])
     )) {
-      targets.push({ model: requestedModel, location: loc });
+      rawTargets.push({ model: requestedModel, location: loc });
     }
   }
+  const seenStreamKeys = new Set<string>();
+  const targets = rawTargets.filter((t) => {
+    const k = `${t.model}@${t.location}`;
+    if (seenStreamKeys.has(k)) return false;
+    seenStreamKeys.add(k);
+    return true;
+  });
 
   let lastStatus = 0;
   let lastErrText = "";
@@ -452,12 +480,24 @@ export async function generateAnswerStream(
     const url = `https://${host}/v1/projects/${PROJECT_ID}/locations/${loc}/publishers/google/models/${model}:streamGenerateContent?alt=sse`;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const auth = await getAuthHeader(attempt > 0);
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { Authorization: auth, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      let resp: Response;
+      try {
+        const auth = await getAuthHeader(attempt > 0);
+        resp = await fetch(url, {
+          method: "POST",
+          headers: { Authorization: auth, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(90_000),
+        });
+      } catch (netErr) {
+        lastStatus = 0;
+        lastErrText = netErr instanceof Error ? netErr.message : String(netErr);
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        break;
+      }
 
       if (resp.ok && resp.body) {
         const reader = resp.body.getReader();
@@ -465,34 +505,43 @@ export async function generateAnswerStream(
         let sseBuf = "";
         let fullText = "";
 
+        const processSseLine = (rawLine: string) => {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) return;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === "[DONE]") return;
+          try {
+            const parsed = JSON.parse(jsonStr) as {
+              candidates?: {
+                content?: { parts?: { text?: string; thought?: boolean }[] };
+              }[];
+            };
+            const piece =
+              parsed.candidates?.[0]?.content?.parts
+                ?.filter((p) => !p.thought)
+                .map((p) => p.text ?? "")
+                .join("") ?? "";
+            if (piece) {
+              fullText += piece;
+              onDelta(piece);
+            }
+          } catch {
+            // Unvollständiges/nicht-JSON-Fragment überspringen
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           sseBuf += decoder.decode(value, { stream: true });
           let nlIdx: number;
           while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
-            const line = sseBuf.slice(0, nlIdx).trim();
+            processSseLine(sseBuf.slice(0, nlIdx));
             sseBuf = sseBuf.slice(nlIdx + 1);
-            if (!line.startsWith("data:")) continue;
-            const jsonStr = line.slice(5).trim();
-            if (!jsonStr || jsonStr === "[DONE]") continue;
-            try {
-              const parsed = JSON.parse(jsonStr) as {
-                candidates?: { content?: { parts?: { text?: string }[] } }[];
-              };
-              const piece =
-                parsed.candidates?.[0]?.content?.parts
-                  ?.map((p) => p.text ?? "")
-                  .join("") ?? "";
-              if (piece) {
-                fullText += piece;
-                onDelta(piece);
-              }
-            } catch {
-              // Unvollständiges/nicht-JSON-Fragment überspringen
-            }
           }
         }
+        sseBuf += decoder.decode();
+        if (sseBuf.trim()) processSseLine(sseBuf);
         return fullText;
       }
 

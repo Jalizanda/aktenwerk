@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../database/app_database.dart';
@@ -195,7 +196,10 @@ class SyncService {
     }
   }
 
-  Map<String, dynamic> _normalizeFirestoreJson(Map<String, dynamic> raw) {
+  Map<String, dynamic> _normalizeFirestoreJson(
+    Map<String, dynamic> raw, {
+    String? docId,
+  }) {
     final out = <String, dynamic>{};
     for (final entry in raw.entries) {
       final v = entry.value;
@@ -205,9 +209,14 @@ class SyncService {
         out[entry.key] = v;
       }
     }
+    if (out['id'] == null && docId != null) {
+      final parsedId = int.tryParse(docId);
+      if (parsedId != null) out['id'] = parsedId;
+    }
     if (out['updatedAt'] == null) {
-      out['updatedAt'] =
-          out['_updatedAt'] ?? out['createdAt'] ?? DateTime.now().millisecondsSinceEpoch;
+      // Deterministischer Fallback (0 statt DateTime.now()), damit
+      // unveränderte Alt-Docs nicht fälschlich wieder hochgeladen werden.
+      out['updatedAt'] = out['_updatedAt'] ?? out['createdAt'] ?? 0;
     }
     if (out['createdAt'] == null) {
       out['createdAt'] = out['updatedAt'];
@@ -220,6 +229,9 @@ class SyncService {
     T Function(Map<String, dynamic>) fromJson,
     Future<void> Function(T) upsertLokal, {
     Future<void> Function(List<T>)? upsertBatchLokal,
+    Future<Map<int, DateTime>> Function()? loadLocalUpdatedAt,
+    int Function(T)? getId,
+    DateTime Function(T)? getUpdatedAt,
   }) async {
     if (!_fs.enabled) return 0;
     final col = _fs.orgCollection(collection);
@@ -228,23 +240,66 @@ class SyncService {
     final parsed = <T>[];
     for (final doc in snap.docs) {
       try {
-        final data = fromJson(_normalizeFirestoreJson(doc.data()));
+        final data =
+            fromJson(_normalizeFirestoreJson(doc.data(), docId: doc.id));
         parsed.add(data);
-      } catch (_) {
-        // Einzelne defekte Docs sollen den Gesamtlauf nicht killen.
+      } catch (e) {
+        debugPrint('[SyncService] Parse-Fehler in $collection/${doc.id}: $e');
       }
     }
     if (parsed.isEmpty) return 0;
-    if (upsertBatchLokal != null) {
-      await upsertBatchLokal(parsed);
-      return parsed.length;
-    }
-    await _db.transaction(() async {
-      for (final item in parsed) {
-        await upsertLokal(item);
+
+    // Last-Write-Wins-Schutz: neuere lokale Änderungen nicht blind überschreiben.
+    List<T> toWrite = parsed;
+    if (loadLocalUpdatedAt != null && getId != null && getUpdatedAt != null) {
+      try {
+        final localMap = await loadLocalUpdatedAt();
+        toWrite = parsed.where((item) {
+          final localTs = localMap[getId(item)];
+          if (localTs == null) return true;
+          return !localTs.isAfter(getUpdatedAt(item));
+        }).toList();
+      } catch (e) {
+        debugPrint('[SyncService] Local-Timestamp-Check in $collection: $e');
       }
-    });
-    return parsed.length;
+    }
+    if (toWrite.isEmpty) return 0;
+
+    // Schneller Batch-/Transaktions-Pfad mit automatischem Fallback auf
+    // isolierte Einzel-Upserts, damit ein einzelner FK-/Constraint-Fehler
+    // niemals den gesamten Pull zurückrollt.
+    if (upsertBatchLokal != null) {
+      try {
+        await upsertBatchLokal(toWrite);
+        return toWrite.length;
+      } catch (e) {
+        debugPrint(
+            '[SyncService] Batch-Upsert in $collection fehlgeschlagen ($e) – Fallback auf Einzel-Upsert.');
+      }
+    } else {
+      try {
+        await _db.transaction(() async {
+          for (final item in toWrite) {
+            await upsertLokal(item);
+          }
+        });
+        return toWrite.length;
+      } catch (e) {
+        debugPrint(
+            '[SyncService] Transaktion in $collection fehlgeschlagen ($e) – Fallback auf Einzel-Upsert.');
+      }
+    }
+
+    var written = 0;
+    for (final item in toWrite) {
+      try {
+        await upsertLokal(item);
+        written++;
+      } catch (e) {
+        debugPrint('[SyncService] Einzel-Upsert in $collection übersprungen: $e');
+      }
+    }
+    return written;
   }
 
   // ------------------------------------------------------------------
@@ -346,6 +401,12 @@ class SyncService {
         upsertBatchLokal: (items) => _db.batch((b) {
           b.insertAllOnConflictUpdate(_db.normen, items);
         }),
+        loadLocalUpdatedAt: () async {
+          final rows = await _db.select(_db.normen).get();
+          return {for (final r in rows) r.id: r.updatedAt};
+        },
+        getId: (d) => d.id,
+        getUpdatedAt: (d) => d.updatedAt,
       );
 
   Future<void> pushGeraete() async => _pushAll(

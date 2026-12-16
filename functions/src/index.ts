@@ -77,6 +77,90 @@ function extractNormTokens(input: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// 0b) Zentrale Auth-, Freigabe- & Mandanten-Guards
+// ---------------------------------------------------------------------------
+
+interface UserAuthContext {
+  uid: string;
+  approved: boolean;
+  isSuperAdmin: boolean;
+}
+
+async function loadUserAuthContext(
+  db: FirebaseFirestore.Firestore,
+  uid: string
+): Promise<UserAuthContext> {
+  const snap = await db.collection("users").doc(uid).get();
+  const data = snap.exists ? snap.data() ?? {} : {};
+  const isSuperAdmin = data.isSuperAdmin === true;
+  const approved = isSuperAdmin || data.approved === true;
+  return { uid, approved, isSuperAdmin };
+}
+
+async function verifyOrgAccess(
+  db: FirebaseFirestore.Firestore,
+  userCtx: UserAuthContext,
+  orgId: string
+): Promise<boolean> {
+  if (!orgId) return true;
+  if (userCtx.isSuperAdmin) return true;
+  // Prüfe organisationsseitige oder nutzerseitige Mitgliedschaft
+  const [orgMem, userMem] = await Promise.all([
+    db.collection("organizations").doc(orgId).collection("members").doc(userCtx.uid).get(),
+    db.collection("users").doc(userCtx.uid).collection("memberships").doc(orgId).get(),
+  ]);
+  return orgMem.exists || userMem.exists;
+}
+
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+]);
+const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHMENT_B64_CHARS = 7 * 1024 * 1024; // ~5 MB binär
+const MAX_TOTAL_ATTACHMENT_B64_CHARS = 20 * 1024 * 1024; // ~15 MB binär
+
+function validateAttachments(
+  raw: Array<{ mimeType: string; base64Data: string }>
+): { ok: true; items: Array<{ mimeType: string; base64Data: string }> } | { ok: false; error: string } {
+  if (raw.length > MAX_ATTACHMENTS) {
+    return { ok: false, error: `Maximal ${MAX_ATTACHMENTS} Anhänge gleichzeitig erlaubt.` };
+  }
+  let totalChars = 0;
+  const items: Array<{ mimeType: string; base64Data: string }> = [];
+  for (const a of raw) {
+    const mime = a.mimeType.trim().toLowerCase();
+    if (!ALLOWED_ATTACHMENT_MIMES.has(mime)) {
+      return { ok: false, error: `Dateityp nicht erlaubt: ${mime}` };
+    }
+    if (a.base64Data.length > MAX_ATTACHMENT_B64_CHARS) {
+      return { ok: false, error: "Einzelner Anhang überschreitet das 5-MB-Limit." };
+    }
+    totalChars += a.base64Data.length;
+    if (totalChars > MAX_TOTAL_ATTACHMENT_B64_CHARS) {
+      return { ok: false, error: "Gesamtgröße aller Anhänge überschreitet das 15-MB-Limit." };
+    }
+    items.push({ mimeType: mime, base64Data: a.base64Data });
+  }
+  return { ok: true, items };
+}
+
+function isAllowedNormStoragePath(storagePath: string): boolean {
+  const normalized = storagePath.replace(/^\/+/, "");
+  if (!normalized || normalized.includes("..") || normalized.includes("\\")) {
+    return false;
+  }
+  if (!normalized.toLowerCase().endsWith(".pdf")) return false;
+  return (
+    normalized.startsWith("normen/") ||
+    /^organizations\/[A-Za-z0-9_-]+\/normen\//.test(normalized)
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 1) PDF Indexierung (Firestore-Trigger)
 // ---------------------------------------------------------------------------
 
@@ -95,15 +179,23 @@ export const indexNormPdf = onDocumentWritten(
     const db = getFirestore();
     const pdfRef = db.collection("norm_pdfs").doc(key);
 
+    // Atomarer Status-Übergang pending -> indexing verhindert Doppel-Indexierung bei At-Least-Once-Delivery
+    let claimed = false;
     try {
-      await pdfRef.update({
-        status: "indexing",
-        indexingStartedAt: FieldValue.serverTimestamp(),
+      claimed = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(pdfRef);
+        if (!snap.exists || snap.data()?.status !== "pending") return false;
+        tx.update(pdfRef, {
+          status: "indexing",
+          indexingStartedAt: FieldValue.serverTimestamp(),
+        });
+        return true;
       });
     } catch (err) {
-      logger.error("Konnte Status nicht auf 'indexing' setzen", err);
+      logger.error("Konnte Status nicht atomar auf 'indexing' setzen", err);
       return;
     }
+    if (!claimed) return;
 
     try {
       const storagePath =
@@ -111,12 +203,20 @@ export const indexNormPdf = onDocumentWritten(
       if (!storagePath) {
         throw new Error("Weder storagePath noch storageUrl im Doc gesetzt.");
       }
+      if (!isAllowedNormStoragePath(storagePath)) {
+        throw new Error(`Unzulässiger Storage-Pfad für Normen-PDF: ${storagePath}`);
+      }
 
       const bucket = getStorage().bucket();
       const file = bucket.file(storagePath);
       const [exists] = await file.exists();
       if (!exists) {
         throw new Error(`Datei nicht in Storage: ${storagePath}`);
+      }
+      const [meta] = await file.getMetadata();
+      const sizeBytes = Number(meta.size ?? 0);
+      if (sizeBytes > 60 * 1024 * 1024) {
+        throw new Error(`PDF zu groß (${Math.round(sizeBytes / (1024 * 1024))} MB, max. 60 MB).`);
       }
       const [pdfBuffer] = await file.download();
 
@@ -252,8 +352,30 @@ export const reindexAllNormPdfs = onRequest(
     cors: true,
   },
   async (req: Request, res: Response) => {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "method_not_allowed" });
+      return;
+    }
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) {
+      res.status(401).json({ error: "missing_auth_header" });
+      return;
+    }
+    const db = getFirestore();
     try {
-      const db = getFirestore();
+      const decoded = await getAuth().verifyIdToken(authHeader.slice(7));
+      const userCtx = await loadUserAuthContext(db, decoded.uid);
+      if (!userCtx.isSuperAdmin) {
+        res.status(403).json({ error: "superadmin_required" });
+        return;
+      }
+    } catch (err) {
+      logger.warn("reindexAllNormPdfs auth failed", err);
+      res.status(401).json({ error: "invalid_token" });
+      return;
+    }
+
+    try {
       const onlyFailed = req.query.onlyFailed === "true";
       const snap = await db.collection("norm_pdfs").get();
       let updated = 0;
@@ -315,8 +437,26 @@ export const getNormIndexProgress = onRequest(
     cors: true,
   },
   async (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) {
+      res.status(401).json({ error: "missing_auth_header" });
+      return;
+    }
+    const db = getFirestore();
     try {
-      const db = getFirestore();
+      const decoded = await getAuth().verifyIdToken(authHeader.slice(7));
+      const userCtx = await loadUserAuthContext(db, decoded.uid);
+      if (!userCtx.approved) {
+        res.status(403).json({ error: "user_not_approved" });
+        return;
+      }
+    } catch (err) {
+      logger.warn("getNormIndexProgress auth failed", err);
+      res.status(401).json({ error: "invalid_token" });
+      return;
+    }
+
+    try {
       const snap = await db.collection("norm_pdfs").get();
       const counts: Record<string, number> = {
         indexed: 0,
@@ -685,27 +825,41 @@ async function fuehreNormChatAus(
         ).catch(() => null)
       : Promise.resolve(null);
 
-  const [vectorSnaps, keywordSnap] = await Promise.all([
-    Promise.all(vectorPromises),
+  const [vectorSettled, keywordSnap] = await Promise.all([
+    Promise.allSettled(vectorPromises),
     keywordPromise,
   ]);
+  const vectorSnaps = vectorSettled.flatMap((r) =>
+    r.status === "fulfilled" ? [r.value] : []
+  );
   const searchMs = Date.now() - tSearch0;
 
   // Alle Kandidaten-Dokumente per Round-Robin nach Rang deduplizieren,
   // damit bei Mehrfach-Fragen jede einzelne Frage ihre Top-Treffer bekommt
-  // (statt dass Frage 1 alle Plätze von Frage 4–6 verdrängt!).
+  // (statt dass Frage 1 oder unsortierte Keyword-Treffer Rang-0-Vektortreffer verdrängen!).
   const maxCandidates = fastMode ? 32 : 42;
   const candidateDocsMap = new Map<
     string,
     FirebaseFirestore.QueryDocumentSnapshot
   >();
-  if (keywordSnap && !keywordSnap.empty) {
-    for (const doc of keywordSnap.docs.slice(0, 8)) {
+  const maxRank = vectorSnaps.reduce((m, s) => Math.max(m, s.docs.length), 0);
+  // Zuerst Rang-0-Vektortreffer jeder Teilfrage sichern
+  for (const s of vectorSnaps) {
+    const doc = s.docs[0];
+    if (doc && !candidateDocsMap.has(doc.id) && candidateDocsMap.size < maxCandidates) {
       candidateDocsMap.set(doc.id, doc);
     }
   }
-  const maxRank = vectorSnaps.reduce((m, s) => Math.max(m, s.docs.length), 0);
-  for (let rank = 0; rank < maxRank && candidateDocsMap.size < maxCandidates; rank++) {
+  // Danach explizite Norm-Keyword-Treffer beimischen
+  if (keywordSnap && !keywordSnap.empty) {
+    for (const doc of keywordSnap.docs.slice(0, 8)) {
+      if (!candidateDocsMap.has(doc.id) && candidateDocsMap.size < maxCandidates) {
+        candidateDocsMap.set(doc.id, doc);
+      }
+    }
+  }
+  // Abschließend übrige Vektor-Ränge im Round-Robin auffüllen
+  for (let rank = 1; rank < maxRank && candidateDocsMap.size < maxCandidates; rank++) {
     for (const s of vectorSnaps) {
       const doc = s.docs[rank];
       if (doc && !candidateDocsMap.has(doc.id) && candidateDocsMap.size < maxCandidates) {
@@ -940,12 +1094,13 @@ async function fuehreNormChatAus(
     ladePdfUrls(db, quellen),
   ]);
 
-  // Sicherheitsnetz: Falls im FAST-Modus dennoch Lücken/Verweigerungen auftreten
-  // ("keine Informationen in den Auszügen"), automatisch das stärkste Modell (Gemini 3.1 Pro) zuschalten!
+  // Sicherheitsnetz: Falls im FAST-Modus dennoch echte Lücken/Verweigerungen auftreten
+  // (ohne dass bereits [Allgemeines Fachwissen …] ergänzt wurde), automatisch Gemini 3.1 Pro zuschalten!
   const refusalPattern =
     /(enthalten keine informationen|keine angaben in den auszügen|nicht in den bereitgestellten|liegt kein auszug vor|kann anhand der auszüge nicht)/i;
   let verwendetesModell = gewaehltesModell;
-  if (fastMode && refusalPattern.test(antwortRaw)) {
+  const alreadyHasGeneralKnowledge = antwortRaw.includes("[Allgemeines Fachwissen");
+  if (fastMode && !alreadyHasGeneralKnowledge && refusalPattern.test(antwortRaw)) {
     onStatus?.("Lücken erkannt – Expertenmodell (Gemini 3.1 Pro) ergänzt fehlende Antworten …");
     const proHeader =
       "\n\n---\n> **Ergänzung durch Expertenmodell (Gemini 3.1 Pro – allgemeines Fachwissen, nicht aus eigener Normen-Datenbank belegt):**\n\n";
@@ -958,6 +1113,8 @@ async function fuehreNormChatAus(
         "Kennzeichne jede ergänzte Antwort mit [Allgemeines Fachwissen – nicht aus eigener Datenbank belegt]. Kein LaTeX.",
       userPrompt:
         `Ursprüngliche Fragen/Anfrage:\n${ocrVolltext || frage}\n\nBisheriger Entwurf mit Lücken:\n${antwortRaw}\n\nErgänze nun alle fehlenden/unbeantworteten Fragen präzise:`,
+      historie: historie.slice(-6),
+      anhaenge: anhaenge.length > 0 ? anhaenge : undefined,
       model: GEN_MODEL_PRO,
       maxOutputTokens: 4096,
     };
@@ -1010,24 +1167,40 @@ export const normChat = onCall(
       throw new HttpsError("unauthenticated", "Bitte zuerst anmelden.");
     }
 
+    const db = getFirestore();
+    const userCtx = await loadUserAuthContext(db, req.auth.uid);
+    if (!userCtx.approved) {
+      throw new HttpsError("permission-denied", "Benutzerkonto ist noch nicht freigeschaltet.");
+    }
+
     const data = req.data ?? {};
     const frage = (data.frage ?? "").trim();
     if (!frage) {
       throw new HttpsError("invalid-argument", "Feld 'frage' ist erforderlich.");
     }
+    if (frage.length > 20_000) {
+      throw new HttpsError("invalid-argument", "Anfrage überschreitet das Limit von 20.000 Zeichen.");
+    }
 
     const historie = data.historie ?? [];
     const filterNormIds = data.normIds ?? [];
-    const filterOrgId = data.orgId;
+    const filterOrgId = (data.orgId ?? "").trim() || undefined;
+    if (filterOrgId && !(await verifyOrgAccess(db, userCtx, filterOrgId))) {
+      throw new HttpsError("permission-denied", "Kein Zugriff auf diese Organisation.");
+    }
     const fastMode = !!data.fastMode;
-    const anhaenge = (data.anhaenge ?? [])
+    const rawAnhaenge = (data.anhaenge ?? [])
       .map((a) => ({
         mimeType: a.mimeType ?? "",
         base64Data: a.base64Data ?? "",
       }))
       .filter((a) => a.mimeType && a.base64Data);
+    const attCheck = validateAttachments(rawAnhaenge);
+    if (!attCheck.ok) {
+      throw new HttpsError("invalid-argument", attCheck.error);
+    }
+    const anhaenge = attCheck.items;
 
-    const db = getFirestore();
     try {
       return await fuehreNormChatAus(db, {
         frage,
@@ -1067,8 +1240,15 @@ export const normChatHttp = onRequest(
       res.status(401).json({ error: "missing_auth_header" });
       return;
     }
+    const db = getFirestore();
+    let userCtx: UserAuthContext;
     try {
-      await getAuth().verifyIdToken(auth.slice(7));
+      const decoded = await getAuth().verifyIdToken(auth.slice(7));
+      userCtx = await loadUserAuthContext(db, decoded.uid);
+      if (!userCtx.approved) {
+        res.status(403).json({ error: "user_not_approved" });
+        return;
+      }
     } catch (err) {
       logger.warn("Token verification failed", err);
       res.status(401).json({ error: "invalid_token" });
@@ -1084,10 +1264,15 @@ export const normChatHttp = onRequest(
       ausfuehrungsjahr?: number;
     };
 
+    const requestedOrgId = String(data.orgId ?? "").trim();
+    if (requestedOrgId && !(await verifyOrgAccess(db, userCtx, requestedOrgId))) {
+      res.status(403).json({ error: "org_access_denied" });
+      return;
+    }
+
     if (data.mode === "wizard_rag") {
       try {
-        const db = getFirestore();
-        const orgId = String(data.orgId ?? "").trim();
+        const orgId = requestedOrgId;
         const ausfuehrungsjahr =
           typeof data.ausfuehrungsjahr === "number" &&
           data.ausfuehrungsjahr >= 1980 &&
@@ -1176,12 +1361,6 @@ export const normChatHttp = onRequest(
           }
         }
 
-        // Auch prüfen, ob es andere Ausgaben derselben Normnummer gibt (Stichtagsprinzip!)
-        const nummernSet = new Set<string>();
-        for (const md of normMetaMap.values()) {
-          const num = String(md.nummer ?? "").trim();
-          if (num) nummernSet.add(num);
-        }
         const stichtagHinweise: string[] = [];
         const gefundeneNormen: Record<string, unknown>[] = [];
         const seenNormKeys = new Set<string>();
@@ -1215,6 +1394,10 @@ export const normChatHttp = onRequest(
               if (yVon > ausfuehrungsjahr) {
                 stichtagHinweise.push(
                   `${nummer} (${ausgabe}): Ausgabe erschien erst NACH dem Ausführungsjahr ${ausfuehrungsjahr} — für die Beurteilung der ${ausfuehrungsjahr} erbrachten Leistung ist ggf. die Vorgängerausgabe maßgeblich.`
+                );
+              } else if (yBis < ausfuehrungsjahr) {
+                stichtagHinweise.push(
+                  `${nummer} (${ausgabe}, gültig ${gueltigVon} bis ${gueltigBis}): War zum Ausführungsjahr ${ausfuehrungsjahr} bereits zurückgezogen — für die Beurteilung ist die Nachfolgeausgabe maßgeblich (${notiz || "neuerer Stand prüfen"}).`
                 );
               } else if (gueltigBis && gueltigBis.toLowerCase() !== "heute" && yBis >= ausfuehrungsjahr) {
                 stichtagHinweise.push(
@@ -1308,19 +1491,28 @@ export const normChatHttp = onRequest(
       res.status(400).json({ error: "frage_required" });
       return;
     }
+    if (frage.length > 20_000) {
+      res.status(400).json({ error: "frage_too_long" });
+      return;
+    }
 
     const historie = data.historie ?? [];
     const filterNormIds = data.normIds ?? [];
-    const filterOrgId = data.orgId;
+    const filterOrgId = requestedOrgId || undefined;
     const fastMode = !!data.fastMode;
-    const anhaenge = (data.anhaenge ?? [])
+    const rawAnhaenge = (data.anhaenge ?? [])
       .map((a: any) => ({
         mimeType: String(a?.mimeType ?? ""),
         base64Data: String(a?.base64Data ?? ""),
       }))
       .filter((a) => a.mimeType && a.base64Data);
+    const attCheck = validateAttachments(rawAnhaenge);
+    if (!attCheck.ok) {
+      res.status(400).json({ error: "invalid_attachments", message: attCheck.error });
+      return;
+    }
+    const anhaenge = attCheck.items;
 
-    const db = getFirestore();
     const useStream = !!data.stream;
 
     if (useStream) {
@@ -1348,6 +1540,7 @@ export const normChatHttp = onRequest(
           }
         }
       }, 10_000);
+      res.on("close", () => clearInterval(heartbeat));
 
       try {
         const result = await fuehreNormChatAus(db, {
@@ -1445,8 +1638,14 @@ export const destatisProxy = onRequest(
       res.status(401).json({ error: "missing_auth_header" });
       return;
     }
+    const db = getFirestore();
     try {
-      await getAuth().verifyIdToken(auth.slice(7));
+      const decoded = await getAuth().verifyIdToken(auth.slice(7));
+      const userCtx = await loadUserAuthContext(db, decoded.uid);
+      if (!userCtx.approved) {
+        res.status(403).json({ error: "user_not_approved" });
+        return;
+      }
     } catch (err) {
       logger.warn("Token verification failed", err);
       res.status(401).json({ error: "invalid_token" });
@@ -1459,6 +1658,10 @@ export const destatisProxy = onRequest(
     const tableId = (data.tableId ?? "61261-0001").trim();
     if (!username || !password) {
       res.status(400).json({ error: "credentials_required" });
+      return;
+    }
+    if (!/^[0-9]{5}-[0-9]{4}$/.test(tableId)) {
+      res.status(400).json({ error: "invalid_table_id" });
       return;
     }
 
@@ -1475,7 +1678,10 @@ export const destatisProxy = onRequest(
     const url = `https://www-genesis.destatis.de/genesisWS/rest/2020/data/tablefile?${params.toString()}`;
 
     try {
-      const r = await fetch(url, { method: "GET" });
+      const r = await fetch(url, {
+        method: "GET",
+        signal: AbortSignal.timeout(30_000),
+      });
       const body = await r.text();
       res
         .status(r.status)

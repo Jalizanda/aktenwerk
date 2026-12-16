@@ -929,6 +929,7 @@ Future<Uint8List> buildGutachtenPdf(
               ),
             ),
             anlageHeader: a,
+            hinweisRot: a.hinweisRot,
           ),
         );
       } else {
@@ -953,7 +954,29 @@ Future<Uint8List> buildGutachtenPdf(
       final mime = item.mimeType.toLowerCase();
       final isPdf = mime.contains('pdf');
       if (isPdf) {
-        final selectedPages = _parseSeitenbereich(a.seitenbereich);
+        final parsedRange = parseAnlagenSeitenbereich(a.seitenbereich);
+        if (parsedRange.error != null) {
+          addAnlagePage(
+            a,
+            anlageSeite(
+              pw.Center(
+                child: pw.Text(
+                  '(${parsedRange.error})',
+                  style: pw.TextStyle(
+                    fontSize: 10,
+                    color: const PdfColor.fromInt(0xFFB91C1C),
+                    fontStyle: pw.FontStyle.italic,
+                  ),
+                ),
+              ),
+              anlageHeader: isFirstPageOfAnlage ? a : null,
+              hinweisRot: a.hinweisRot,
+            ),
+          );
+          isFirstPageOfAnlage = false;
+          continue;
+        }
+        final selectedPages = parsedRange.pages;
         final seitenBilder =
             await _rasterAnlagePdf(item.bytes, pages: selectedPages);
         if (seitenBilder.isEmpty) {
@@ -1077,10 +1100,15 @@ Future<Uint8List> buildGutachtenPdf(
 /// leere Liste, wenn die Bytes nicht geladen werden können.
 /// Parst eine 1-basierte Seitenbereich-Angabe (z. B. "1, 3-5, 8") in eine
 /// sortierte 0-basierte Seitenliste für `Printing.raster(..., pages: ...)`.
-/// Gibt `null` zurück, wenn kein gültiger Bereich angegeben ist (= alle Seiten).
-List<int>? _parseSeitenbereich(String? spec) {
+/// Parst einen Seitenbereich wie `"1, 3-5, 12"` in 0-basierte Seitenindizes.
+/// - Leere Eingabe → `(pages: null, error: null)` (= alle Seiten).
+/// - Ungültige Eingabe (z. B. `"0"`, `"99-1"`, `"abc"`) → `(pages: null, error: '...')`
+///   statt stillschweigend alle Seiten zu rastern.
+/// - Globales Gesamtlimit: max. 100 Seiten.
+({List<int>? pages, String? error}) parseAnlagenSeitenbereich(String? spec) {
   final raw = (spec ?? '').trim();
-  if (raw.isEmpty) return null;
+  if (raw.isEmpty) return (pages: null, error: null);
+  const maxTotalPages = 100;
   final pages = <int>{};
   for (final part in raw.split(RegExp(r'[,;]+'))) {
     final token = part.trim();
@@ -1089,22 +1117,34 @@ List<int>? _parseSeitenbereich(String? spec) {
     if (rangeMatch != null) {
       final start = int.tryParse(rangeMatch.group(1)!);
       final end = int.tryParse(rangeMatch.group(2)!);
-      if (start != null && end != null && start >= 1 && end >= start) {
-        final cappedEnd = end > start + 100 ? start + 100 : end;
-        for (var p = start; p <= cappedEnd; p++) {
-          pages.add(p - 1);
-        }
+      if (start == null || end == null || start < 1 || end < start) {
+        return (
+          pages: null,
+          error: 'Ungültiger Seitenbereich „$token“ (erwartet z. B. 1, 3-5).'
+        );
+      }
+      for (var p = start; p <= end && pages.length < maxTotalPages; p++) {
+        pages.add(p - 1);
       }
     } else {
       final single = int.tryParse(token);
-      if (single != null && single >= 1) {
+      if (single == null || single < 1) {
+        return (
+          pages: null,
+          error: 'Ungültige Seitenangabe „$token“ (nur Zahlen ab 1 erlaubt).'
+        );
+      }
+      if (pages.length < maxTotalPages) {
         pages.add(single - 1);
       }
     }
+    if (pages.length >= maxTotalPages) break;
   }
-  if (pages.isEmpty) return null;
+  if (pages.isEmpty) {
+    return (pages: null, error: 'Ungültiger Seitenbereich „$raw“.');
+  }
   final sorted = pages.toList()..sort();
-  return sorted;
+  return (pages: sorted, error: null);
 }
 
 Future<List<pw.MemoryImage>> _rasterAnlagePdf(
@@ -1118,7 +1158,8 @@ Future<List<pw.MemoryImage>> _rasterAnlagePdf(
       result.add(pw.MemoryImage(png));
     }
   } catch (_) {
-    return const [];
+    // Bereits erfolgreich gerasterte Seiten behalten statt alle zu verwerfen
+    return result;
   }
   return result;
 }
@@ -3898,48 +3939,102 @@ pw.Widget _buildDynamicMathChunk(String chunk) {
   );
 }
 
-List<pw.Widget> _parseDynamicMathExpression(String expr) {
-  final widgets = <pw.Widget>[];
-  // Erkennt Brüche in allen gängigen Formen:
-  //   (Zähler) / (Nenner) | (Zähler) / Nenner | Zähler / (Nenner) | Zähler / Nenner
-  // Schließt Einheiten (kN/m, N/mm², W/(m²K), €/m²) und Norm-Kürzel (/NA, VOB/C, ETA-07/0211) aus.
+/// Zerlegt einen Formelausdruck in Text- und Bruch-Segmente.
+/// Öffentlicher Helper für Unit-Tests & PDF-Rendering.
+List<({bool isFraction, String text, String? num, String? den})>
+    tokenizeDynamicMathExpression(String expr) {
+  final tokens = <({bool isFraction, String text, String? num, String? den})>[];
+  // Erkennt Brüche: (Zähler)/(Nenner) | (Zähler)/Nenner | Zähler/(Nenner) | Zähler/Nenner
+  // Unterstützt griechische Buchstaben (\u0370-\u03FF, µ), Indizes und Zahlen ohne angehängten Satzpunkt.
   final fracRe = RegExp(
-    r'(?:\(([^()]+)\)|([A-Za-zÄÖÜäöüßγψΔλσµη][A-Za-z0-9_,^⁰¹²³⁴⁵⁶⁷⁸⁹·]*|\d[\d.,]*))\s*\/\s*(?:\(([^()]+)\)|([A-Za-zÄÖÜäöüßγψΔλσµη][A-Za-z0-9_,^⁰¹²³⁴⁵⁶⁷⁸⁹·]*|\d[\d.,]*))',
+    r'(?:\(([^()]+)\)|([A-Za-zÄÖÜäöüß\u0370-\u03FFµ][A-Za-z0-9_\u0370-\u03FF^⁰¹²³⁴⁵⁶⁷⁸⁹·]*|\d+(?:[.,]\d+)?))\s*\/\s*(?:\(([^()]+)\)|([A-Za-zÄÖÜäöüß\u0370-\u03FFµ][A-Za-z0-9_\u0370-\u03FF^⁰¹²³⁴⁵⁶⁷⁸⁹·]*|\d+(?:[.,]\d+)?))',
   );
-  const unitPrefixes = {'kn', 'n', 'w', '€', 'eur', 'kg', 'g', 'm', 'cm', 'mm', 'l', 'vob', 'din', 'en', 'iso'};
-  const unitSuffixes = {'m', 'm²', 'm2', 'm³', 'm3', 'mm²', 'mm2', 'cm²', 'cm2', 's', 'h', 'min', 'k', 'm²k', 'na', 'c', 'b', 'a'};
+  // Case-sensitive Einheiten- & Norm-Ausschlüsse (nur wenn KEINE Leerzeichen um '/' stehen)
+  const unitPrefixesExact = {
+    'kN', 'N', 'W', '€', 'EUR', 'kg', 'g', 'm', 'cm', 'mm', 'l',
+    'VOB', 'DIN', 'EN', 'ISO', 'ETA', 'ABZ', 'abZ', 'm²', 'm³',
+  };
+  const unitSuffixesExact = {
+    'm', 'm²', 'm2', 'm³', 'm3', 'mm', 'mm²', 'mm2', 'cm', 'cm²', 'cm2',
+    's', 'h', 'min', 'K', 'm²K', 'm2K', 'NA', 'C', 'B', 'A', 'kg',
+  };
+  // Typische Gerichtsaktenzeichen-Muster vor einem Bruch (z. B. "4 O 218/25", "12 OH 4/24")
+  final azPrefixRe = RegExp(r'\b\d+\s+[A-ZÄÖÜ]{1,3}\s+$');
 
   var curr = 0;
   for (final m in fracRe.allMatches(expr)) {
+    final fullMatch = m.group(0)!;
     final numStr = (m.group(1) ?? m.group(2) ?? '').trim();
     final denStr = (m.group(3) ?? m.group(4) ?? '').trim();
     if (numStr.isEmpty || denStr.isEmpty) continue;
 
-    final numLow = numStr.toLowerCase();
-    final denLow = denStr.toLowerCase();
     final isBareBoth = m.group(1) == null && m.group(3) == null;
+    final hasSpaceAroundSlash =
+        fullMatch.contains(' /') || fullMatch.contains('/ ');
+    final denLow = denStr.toLowerCase();
+
     if (denLow == 'm²k' || denLow == 'm2k') continue;
-    if (isBareBoth && (unitPrefixes.contains(numLow) || unitSuffixes.contains(denLow))) {
+    // Einheiten nur ausschließen, wenn direkt ohne Leerzeichen geschrieben (kN/m, N/mm², VOB/C)
+    if (isBareBoth &&
+        !hasSpaceAroundSlash &&
+        (unitPrefixesExact.contains(numStr) ||
+            unitSuffixesExact.contains(denStr))) {
+      continue;
+    }
+    // Deutsche Wortpaare ohne Leerzeichen (z. B. "Soll/Ist", "Ja/Nein") nicht als Bruch setzen
+    if (isBareBoth &&
+        !hasSpaceAroundSlash &&
+        RegExp(r'^[A-ZÄÖÜ][a-zäöüß]{2,}$').hasMatch(numStr) &&
+        RegExp(r'^[A-ZÄÖÜ][a-zäöüß]{2,}$').hasMatch(denStr)) {
       continue;
     }
     // Norm- oder Datumsangaben wie 07/0211 oder 1993-1-1/NA nicht als Bruch setzen
     if (m.start > 0 && expr[m.start - 1] == '-') continue;
+    // Aktenzeichen wie "4 O 218/25" nicht als Bruch setzen
+    if (!hasSpaceAroundSlash &&
+        azPrefixRe.hasMatch(expr.substring(0, m.start))) {
+      continue;
+    }
 
     if (m.start > curr) {
-      widgets.add(_buildDynamicMathChunk(expr.substring(curr, m.start)));
+      tokens.add((
+        isFraction: false,
+        text: expr.substring(curr, m.start),
+        num: null,
+        den: null,
+      ));
     }
-    final maxLen = numStr.length > denStr.length ? numStr.length : denStr.length;
-    widgets.add(
-      _mathFraction(
-        _buildDynamicMathChunk(numStr),
-        _buildDynamicMathChunk(denStr),
-        minWidth: (maxLen * 4.5).clamp(24.0, 76.0),
-      ),
-    );
+    tokens.add((isFraction: true, text: fullMatch, num: numStr, den: denStr));
     curr = m.end;
   }
   if (curr < expr.length) {
-    widgets.add(_buildDynamicMathChunk(expr.substring(curr)));
+    tokens.add((
+      isFraction: false,
+      text: expr.substring(curr),
+      num: null,
+      den: null,
+    ));
+  }
+  return tokens;
+}
+
+List<pw.Widget> _parseDynamicMathExpression(String expr) {
+  final widgets = <pw.Widget>[];
+  for (final tok in tokenizeDynamicMathExpression(expr)) {
+    if (!tok.isFraction) {
+      widgets.add(_buildDynamicMathChunk(tok.text));
+    } else {
+      final numStr = tok.num!;
+      final denStr = tok.den!;
+      final maxLen = numStr.length > denStr.length ? numStr.length : denStr.length;
+      widgets.add(
+        _mathFraction(
+          _buildDynamicMathChunk(numStr),
+          _buildDynamicMathChunk(denStr),
+          minWidth: (maxLen * 4.5).clamp(24.0, 76.0),
+        ),
+      );
+    }
   }
   return widgets;
 }
@@ -3970,8 +4065,24 @@ pw.Widget _buildDynamicFormulaBlock(String rawMarkerOrJson) {
       if (preset == 'FORMEL_BLOCK_BETONAUSBRUCH') {
         return _buildFormelBlockBetonausbruch();
       }
+      final title = (decoded['title'] ?? '').toString().trim();
       final rawRows = (decoded['rows'] as List?) ?? const [];
       final children = <pw.Widget>[];
+      if (title.isNotEmpty) {
+        children.add(
+          pw.Padding(
+            padding: pw.EdgeInsets.only(bottom: _mm(1.2)),
+            child: pw.Text(
+              title,
+              style: pw.TextStyle(
+                fontSize: 9.2,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.black,
+              ),
+            ),
+          ),
+        );
+      }
       for (final r in rawRows) {
         if (r is! Map) continue;
         final label = (r['label'] ?? '').toString();

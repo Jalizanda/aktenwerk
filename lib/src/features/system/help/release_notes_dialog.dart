@@ -18,6 +18,35 @@ class _ReleaseNotesDialog extends StatelessWidget {
 
   static const _releases = <_Release>[
     _Release(
+      version: '0.23.0',
+      datum: '2026-12-16',
+      titel:
+          'KI-Überarbeitungs-Chat im Gutachten, Normen-RAG & Stichtagsprinzip, PDF-Anlagen-Steuerung & Sicherheits-Härtung',
+      changes: [
+        _Change(_ChangeType.feature,
+            'Interaktiver KI-Überarbeitungs-Chat direkt im KI-Gutachten-Wizard '
+            'und im Gutachten-Editor (Toolbar-Button „KI-Chat“): gezielte '
+            'Anpassungen per Anweisung mit Live-Übernahme in die Eingabefelder, '
+            'Normen-RAG-Abgleich, Foto-Upload für Bausituationen und 1-Klick-Undo '
+            'inkl. Schutz für Rich-Text/Bilder.'),
+        _Change(_ChangeType.feature,
+            'PDF-Export mit/ohne Anlagen (Toolbar-Schalter), Auswahl wesentlicher '
+            'Seiten pro Anlage (z. B. „1, 3-5“) mit Validierung sowie roter '
+            'Norm-/Beleg-Hinweis-Balken je Anlage.'),
+        _Change(_ChangeType.feature,
+            'KI-Gutachten-Wizard & Normen-Chat mit direktem Normen-RAG, '
+            'Stichtagsprinzip nach Ausführungsjahr, Round-Robin-Retrieval bei '
+            'Mehrfachfragen, Live-SSE-Streaming (~10 s im FAST-Modus) und '
+            'automatischem Gemini-3.1-Pro-Fallback bei Datenbanklücken.'),
+        _Change(_ChangeType.fix,
+            'Sicherheits- & Stabilitäts-Release (/ship): Auth-/Mandanten-Guards '
+            'für alle Cloud Functions, XSS-URL-Validierung und Race-Condition-'
+            'Fix im Web-Chat, Streitwert-/Kostenvorschuss-Parser (kein 100×-'
+            'Fehler mehr), zuverlässiges Auto-Save beim Schließen des Editors, '
+            'verbesserter Statik-Bruch-Renderer und fehlerisolierter Normen-Sync.'),
+      ],
+    ),
+    _Release(
       version: '0.21.0',
       datum: '2026-10-18',
       titel:

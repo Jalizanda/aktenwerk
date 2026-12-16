@@ -530,12 +530,15 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
     // Letzten Stand noch flushen, falls der Anwender den Dialog
     // schließt bevor der Debounce abgelaufen ist.
     if (_isEdit) {
-      // Synchronous capture of all text fields to avoid accessing them after dispose
+      // Synchrones Capturing aller Felder + Provider VOR super.dispose(),
+      // damit _saveDetached nach einem await kein ref.read() mehr aufruft.
       final capturedNummer = _nummer.text.trim();
       final capturedTitel = _titel.text.trim();
       final capturedBezeichnung = _bezeichnung.text.trim();
       final capturedAbschnitte = _currentAbschnitte();
-      
+      final capturedDb = ref.read(appDatabaseProvider);
+      final capturedRepo = ref.read(gutachtenRepositoryProvider);
+
       // Detached save
       _saveDetached(
         silent: true,
@@ -543,6 +546,8 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
         capturedTitel: capturedTitel,
         capturedBezeichnung: capturedBezeichnung,
         capturedAbschnitte: capturedAbschnitte,
+        capturedDb: capturedDb,
+        capturedRepo: capturedRepo,
       );
     }
     _gutachtenSub?.cancel();
@@ -899,7 +904,7 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
         gutachtenId: widget.gutachten!.id,
       ),
     );
-    if (neu == null) return;
+    if (!mounted || neu == null) return;
     final ctrl = _sektionCtrls[abschnitt.key]!;
     setState(() {
       ctrl.text = neu;
@@ -1615,13 +1620,18 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
     String? capturedTitel,
     String? capturedBezeichnung,
     Map<String, String>? capturedAbschnitte,
+    AppDatabase? capturedDb,
+    GutachtenRepository? capturedRepo,
   }) async {
     if (!silent && mounted) setState(() => _saving = true);
-    
+
+    final AppDatabase db = capturedDb ?? ref.read(appDatabaseProvider);
+    final GutachtenRepository repo =
+        capturedRepo ?? ref.read(gutachtenRepositoryProvider);
     final numText = capturedNummer ?? _nummer.text.trim();
     final titelText = capturedTitel ?? _titel.text.trim();
     final bezText = capturedBezeichnung ?? _bezeichnung.text.trim();
-    if (!silent) setState(() => _saving = true);
+    final sentLocal = capturedAbschnitte ?? _currentAbschnitte();
 
     // Nummernkreis: wenn neu + leer, Nummer vorschlagen.
     String finalNumText = numText;
@@ -1649,15 +1659,12 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
     // Abschnitte zusammenführen: lokal editierte Controller-Werte gewinnen,
     // unverändert gebliebene Schlüssel behalten den DB-Wert (kann z. B. ein
     // im Popup-Editor geschriebenes Quill-Delta mit Bildern sein).
-    final mergedAbschnitte = await _mergeAbschnitteMitDb(capturedAbschnitte);
+    final mergedAbschnitte = await _mergeAbschnitteMitDb(sentLocal, db);
     final companion = GutachtenCompanion(
       id: _isEdit ? Value(widget.gutachten!.id) : const Value.absent(),
-      nummer:
-          Value(finalNumText.isEmpty ? null : finalNumText),
+      nummer: Value(finalNumText.isEmpty ? null : finalNumText),
       titel: Value(titelText.isEmpty ? null : titelText),
-      bezeichnung: Value(bezText.isEmpty
-          ? null
-          : bezText),
+      bezeichnung: Value(bezText.isEmpty ? null : bezText),
       datum: Value(_datum),
       vorlage: Value(_vorlage.isEmpty ? 'frei' : _vorlage),
       status: Value(_status),
@@ -1667,12 +1674,13 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
       abschnitteJson: Value(abschnitteToJson(mergedAbschnitte)),
     );
     try {
-      await ref.read(gutachtenRepositoryProvider).upsert(companion);
-      // Initialwerte nachziehen, damit nachfolgende Saves nur erneut
-      // geänderte Felder als „lokal editiert" erkennen.
+      await repo.upsert(companion);
+      // Initialwerte exakt auf die tatsächlich gespeicherten Werte setzen
+      // (nicht auf inzwischen weitergetippte Controller-Texte!).
       if (mounted) {
         _initialAbschnitte = {
-          for (final e in _sektionCtrls.entries) e.key: e.value.text,
+          for (final e in sentLocal.entries)
+            if (!e.key.startsWith('_opt_')) e.key: e.value,
         };
         if (!silent) setState(() => _saving = false);
         if (!silent) {
@@ -1727,17 +1735,29 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
     }
     return changed ? jsonEncode(decoded) : value;
   }
-  Future<Map<String, String>> _mergeAbschnitteMitDb([Map<String, String>? overrides]) async {
+  Future<Map<String, String>> _mergeAbschnitteMitDb([
+    Map<String, String>? overrides,
+    AppDatabase? capturedDb,
+  ]) async {
     final lokal = overrides ?? _currentAbschnitte();
     if (!_isEdit) return lokal;
-    final dbGutachten =
-        await (() { final db = ref.read(appDatabaseProvider); return (db.select(db.gutachten)..where((t) => t.id.equals(widget.gutachten!.id))).getSingleOrNull(); })();
+    final AppDatabase db = capturedDb ?? ref.read(appDatabaseProvider);
+    final dbGutachten = await (db.select(db.gutachten)
+          ..where((t) => t.id.equals(widget.gutachten!.id)))
+        .getSingleOrNull();
     if (dbGutachten == null) return lokal;
     final dbAbschnitte = abschnitteFromJson(dbGutachten.abschnitteJson);
     final merged = <String, String>{...dbAbschnitte};
     for (final e in lokal.entries) {
       if (e.key.startsWith('_opt_')) {
         merged[e.key] = e.value;
+        continue;
+      }
+      // Falls für diesen Abschnitt ein Rich-Delta aktiv ist (z. B. nach KI-Chat-Undo),
+      // dieses direkt sichern statt mit Plain-Text zu überschreiben.
+      final rich = _richDeltas[e.key];
+      if (rich != null && rich.isNotEmpty) {
+        merged[e.key] = rich;
         continue;
       }
       final initial = _initialAbschnitte[e.key] ?? '';
@@ -1980,7 +2000,9 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
                         _bezeichnung.text.trim(),
                       ].where((s) => s.isNotEmpty).join(' · '),
                       getAktuelleAbschnitte: _currentAbschnitte,
+                      getRichDeltas: () => Map<String, String>.from(_richDeltas),
                       onAbschnitteAktualisiert: (geaendert) {
+                        if (!mounted) return;
                         setState(() {
                           for (final e in geaendert.entries) {
                             final ctrl = _sektionCtrls[e.key];
@@ -1989,6 +2011,15 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
                               _abschnitte[e.key] = e.value;
                               _richDeltas.remove(e.key);
                             }
+                          }
+                        });
+                        _planeAutoSave();
+                      },
+                      onRestoreRichDeltas: (restored) {
+                        if (!mounted) return;
+                        setState(() {
+                          for (final e in restored.entries) {
+                            _richDeltas[e.key] = e.value;
                           }
                         });
                         _planeAutoSave();
@@ -3833,6 +3864,7 @@ class _AnlagenAusAktePickerState
                                 ),
                                 if (_dokIds.contains(d.id))
                                   Padding(
+                                    key: ValueKey('dok_opts_${d.id}'),
                                     padding: const EdgeInsets.fromLTRB(
                                         48, 0, 12, 8),
                                     child: Column(

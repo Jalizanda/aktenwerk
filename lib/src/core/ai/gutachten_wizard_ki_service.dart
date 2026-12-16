@@ -30,6 +30,42 @@ class KiWizardFileInput {
   final int? existingId;
 }
 
+/// Parst sowohl deutsche Zahlenformate (`15.000,50`, `2500,00`, `15.000`)
+/// als auch ISO-/JSON-Zahlen mit Dezimalpunkt (`15000.00`, `2500.5`) korrekt,
+/// ohne Dezimalpunkte fälschlich als Tausendertrenner zu entfernen.
+double? parseGermanOrIsoDouble(dynamic v) {
+  if (v == null) return null;
+  if (v is num) return v.toDouble();
+  var s = v.toString().trim();
+  if (s.isEmpty) return null;
+  s = s.replaceAll(RegExp(r'[€\s]'), '');
+  if (s.isEmpty) return null;
+  if (s.contains(',')) {
+    s = s.replaceAll('.', '').replaceAll(',', '.');
+  } else if (RegExp(r'^-?\d{1,3}(\.\d{3})+$').hasMatch(s)) {
+    s = s.replaceAll('.', '');
+  }
+  return double.tryParse(s);
+}
+
+/// Erlaubte Standard-Abschnittsschlüssel im Gutachten.
+const Set<String> kErlaubteGutachtenAbschnittsKeys = {
+  's_auftrag',
+  's_grundlage',
+  's_situation',
+  's_objekt',
+  's_feststellungen',
+  's_massnahmen',
+  's_kosten',
+  's_beweisfragen',
+  's_fazit',
+  's_normenverzeichnis',
+  's_anlagen',
+};
+
+/// Maximales kumulatives Inline-Byte-Budget für Vertex-AI-Requests (20 MB inkl. Base64 ≈ 14 MB roh).
+const int kMaxInlinePayloadBytes = 14 * 1024 * 1024;
+
 class KiWizardStammdaten {
   KiWizardStammdaten({
     this.art = 'gericht',
@@ -76,13 +112,6 @@ class KiWizardStammdaten {
   String kategorie;
 
   factory KiWizardStammdaten.fromJson(Map<String, dynamic> m) {
-    double? parseNum(dynamic v) {
-      if (v == null) return null;
-      if (v is num) return v.toDouble();
-      final s = v.toString().replaceAll('.', '').replaceAll(',', '.').trim();
-      return double.tryParse(s);
-    }
-
     return KiWizardStammdaten(
       art: (m['art'] ?? 'gericht').toString(),
       betreff: (m['betreff'] ?? '').toString(),
@@ -94,8 +123,8 @@ class KiWizardStammdaten {
       richter: (m['richter'] ?? '').toString(),
       klaeger: (m['klaeger'] ?? '').toString(),
       beklagter: (m['beklagter'] ?? '').toString(),
-      streitwert: parseNum(m['streitwert']),
-      kostenvorschuss: parseNum(m['kostenvorschuss']),
+      streitwert: parseGermanOrIsoDouble(m['streitwert']),
+      kostenvorschuss: parseGermanOrIsoDouble(m['kostenvorschuss']),
       beweisbeschlussVom: (m['beweisbeschlussVom'] ?? '').toString(),
       objektStrasse: (m['objektStrasse'] ?? '').toString(),
       objektPlz: (m['objektPlz'] ?? '').toString(),
@@ -441,7 +470,8 @@ Future<_WizardRagResult> _fetchWizardNormenRag({
     if (user == null) return const _WizardRagResult();
     final idToken = await user.getIdToken();
     if (idToken == null || idToken.isEmpty) return const _WizardRagResult();
-    final orgId = ref.read(currentOrgIdProvider).valueOrNull ?? '9nqw2lD3tKwI4cWYD1S9';
+    final orgId = ref.read(currentOrgIdProvider).valueOrNull;
+    if (orgId == null || orgId.isEmpty) return const _WizardRagResult();
 
     // 1) Schneller Vorlauf: Beweisfragen-Themen & Ausführungsjahr extrahieren
     onStatus?.call('Ermittle Fachbegriffe & Ausführungsjahr für Normen-Abgleich …');
@@ -452,9 +482,13 @@ Future<_WizardRagResult> _fetchWizardNormenRag({
         'Notizen:\n${freitextNotizen.trim()}',
       ),
     ];
+    var preInlineBytes = 0;
     for (final d in docFiles.take(3)) {
-      if (d.bytes.isNotEmpty && d.bytes.length <= 12 * 1024 * 1024) {
+      if (d.bytes.isNotEmpty &&
+          d.bytes.length <= 12 * 1024 * 1024 &&
+          preInlineBytes + d.bytes.length <= kMaxInlinePayloadBytes) {
         preParts.add(InlineDataPart(d.mimeType, d.bytes));
+        preInlineBytes += d.bytes.length;
       }
     }
 
@@ -469,7 +503,9 @@ Future<_WizardRagResult> _fetchWizardNormenRag({
           responseMimeType: 'application/json',
         ),
       );
-      final preResp = await fastModel.generateContent([Content.multi(preParts)]);
+      final preResp = await fastModel
+          .generateContent([Content.multi(preParts)])
+          .timeout(const Duration(seconds: 30));
       final preRaw = (preResp.text ?? '').trim();
       if (preRaw.isNotEmpty) {
         final decoded = jsonDecode(preRaw);
@@ -627,27 +663,43 @@ Deine Aufgabe:
 
   parts.add(TextPart(introBuf.toString()));
 
+  var totalInlineBytes = 0;
   for (var i = 0; i < docFiles.length; i++) {
     final doc = docFiles[i];
     onStatus?.call('Lese Unterlage ${i + 1}/${docFiles.length}: ${doc.filename} …');
-    parts.add(TextPart('UNTERLAGE [A${i + 1}] (${doc.kategorie}): Dateiname="${doc.filename}"'));
-    // PDFs und Bilder bis 18 MB als InlineDataPart übergeben
-    if (doc.bytes.isNotEmpty && doc.bytes.length <= 18 * 1024 * 1024) {
+    if (doc.bytes.isNotEmpty &&
+        totalInlineBytes + doc.bytes.length <= kMaxInlinePayloadBytes) {
+      parts.add(TextPart('UNTERLAGE [A${i + 1}] (${doc.kategorie}): Dateiname="${doc.filename}"'));
       parts.add(InlineDataPart(doc.mimeType, doc.bytes));
+      totalInlineBytes += doc.bytes.length;
+    } else {
+      parts.add(TextPart(
+        'UNTERLAGE [A${i + 1}] (${doc.kategorie}): Dateiname="${doc.filename}" '
+        '[Datei zu groß für Inline-Übertragung – Inhalt NICHT erfinden!]',
+      ));
     }
   }
 
   for (var i = 0; i < photoFiles.length; i++) {
     final photo = photoFiles[i];
     onStatus?.call('Analysiere Foto ${i + 1}/${photoFiles.length}: ${photo.filename} …');
-    parts.add(TextPart('FOTO Index=$i (Lichtbild ${i + 1}): Dateiname="${photo.filename}"'));
-    if (photo.bytes.isNotEmpty && photo.bytes.length <= 12 * 1024 * 1024) {
+    if (photo.bytes.isNotEmpty &&
+        totalInlineBytes + photo.bytes.length <= kMaxInlinePayloadBytes) {
+      parts.add(TextPart('FOTO Index=$i (Lichtbild ${i + 1}): Dateiname="${photo.filename}"'));
       parts.add(InlineDataPart(photo.mimeType, photo.bytes));
+      totalInlineBytes += photo.bytes.length;
+    } else {
+      parts.add(TextPart(
+        'FOTO Index=$i (Lichtbild ${i + 1}): Dateiname="${photo.filename}" '
+        '[Foto zu groß für Inline-Übertragung – Inhalt NICHT erfinden!]',
+      ));
     }
   }
 
   onStatus?.call('KI erstellt strukturierten Akten- & Gutachten-Datensatz …');
-  final response = await model.generateContent([Content.multi(parts)]);
+  final response = await model
+      .generateContent([Content.multi(parts)])
+      .timeout(const Duration(seconds: 150));
 
   try {
     final logger = ref.read(kiUsageLoggerProvider);
@@ -660,9 +712,17 @@ Deine Aufgabe:
     );
   } catch (_) {}
 
+  if (response.candidates.isNotEmpty &&
+      response.candidates.first.finishReason == FinishReason.maxTokens) {
+    throw Exception(
+      'Die KI-Antwort wurde wegen Erreichens des Token-Limits abgeschnitten. '
+      'Bitte reduzieren Sie den Umfang der Unterlagen oder teilen Sie die Analyse auf.',
+    );
+  }
+
   var raw = (response.text ?? '').trim();
   raw = raw
-      .replaceAll(RegExp(r'^```json\s*'), '')
+      .replaceAll(RegExp(r'^```(?:json)?\s*'), '')
       .replaceAll(RegExp(r'\s*```$'), '');
   if (raw.isEmpty) {
     throw Exception('Leere Antwort vom KI-Modell.');
@@ -825,10 +885,9 @@ Future<KiGutachtenRevisionResult> ueberarbeiteGutachtenPerChat({
   try {
     final user = ref.read(authServiceProvider).currentUser;
     final idToken = await user?.getIdToken();
-    if (idToken != null && idToken.isNotEmpty) {
+    final orgId = ref.read(currentOrgIdProvider).valueOrNull;
+    if (idToken != null && idToken.isNotEmpty && orgId != null && orgId.isNotEmpty) {
       onStatus?.call('Prüfe Normen-Datenbank auf passende Fundstellen …');
-      final orgId =
-          ref.read(currentOrgIdProvider).valueOrNull ?? '9nqw2lD3tKwI4cWYD1S9';
       final resp = await http
           .post(
             Uri.parse(_kNormChatHttpUrl),
@@ -917,22 +976,35 @@ REGELN:
   }
   if (chatVerlauf.isNotEmpty) {
     buf.writeln('\n=== BISHERIGER ÜBERARBEITUNGS-CHAT ===');
-    for (final t in chatVerlauf.take(8)) {
+    final recentTurns = chatVerlauf.length > 8
+        ? chatVerlauf.sublist(chatVerlauf.length - 8)
+        : chatVerlauf;
+    for (final t in recentTurns) {
       buf.writeln('${t.rolle == 'user' ? 'Nutzer' : 'KI'}: ${t.text}');
     }
   }
   buf.writeln('\n=== NEUE ANWEISUNG DES SACHVERSTÄNDIGEN ===\n$anweisung');
 
   final parts = <Part>[TextPart(buf.toString())];
+  var inlineBytes = 0;
   for (var i = 0; i < zusaetzlicheFotos.length; i++) {
     final f = zusaetzlicheFotos[i];
-    if (f.bytes.isNotEmpty && f.bytes.length <= 12 * 1024 * 1024) {
+    if (f.bytes.isNotEmpty &&
+        inlineBytes + f.bytes.length <= kMaxInlinePayloadBytes) {
       parts.add(TextPart('ZUSÄTZLICHES FOTO ${i + 1}: ${f.filename}'));
       parts.add(InlineDataPart(f.mimeType, f.bytes));
+      inlineBytes += f.bytes.length;
+    } else {
+      parts.add(TextPart(
+        'ZUSÄTZLICHES FOTO ${i + 1}: ${f.filename} '
+        '[Foto zu groß für Inline-Übertragung – Inhalt NICHT erfinden!]',
+      ));
     }
   }
 
-  final resp = await model.generateContent([Content.multi(parts)]);
+  final resp = await model
+      .generateContent([Content.multi(parts)])
+      .timeout(const Duration(seconds: 120));
   try {
     final logger = ref.read(kiUsageLoggerProvider);
     final email = ref.read(authServiceProvider).currentUser?.email;
@@ -944,9 +1016,17 @@ REGELN:
     );
   } catch (_) {}
 
+  if (resp.candidates.isNotEmpty &&
+      resp.candidates.first.finishReason == FinishReason.maxTokens) {
+    throw Exception(
+      'Die KI-Überarbeitung wurde wegen des Token-Limits abgeschnitten. '
+      'Bitte formulieren Sie die Anweisung gezielter für einzelne Abschnitte.',
+    );
+  }
+
   var raw = (resp.text ?? '').trim();
   raw = raw
-      .replaceAll(RegExp(r'^```json\s*'), '')
+      .replaceAll(RegExp(r'^```(?:json)?\s*'), '')
       .replaceAll(RegExp(r'\s*```$'), '');
   if (raw.isEmpty) {
     throw Exception('Leere Antwort vom KI-Modell.');
@@ -958,12 +1038,16 @@ REGELN:
   final summary = (decoded['zusammenfassung'] ?? 'Gutachten aktualisiert.')
       .toString()
       .trim();
+  final erlaubteKeys = <String>{
+    ...kErlaubteGutachtenAbschnittsKeys,
+    ...aktuelleAbschnitte.keys.where((k) => !k.startsWith('_opt_')),
+  };
   final updated = <String, String>{};
   for (final item in ((decoded['geaenderteAbschnitte'] as List?) ?? const [])) {
     if (item is! Map) continue;
     final k = (item['key'] ?? '').toString().trim();
     final v = (item['inhalt'] ?? '').toString();
-    if (k.isNotEmpty && v.trim().isNotEmpty) {
+    if (k.isNotEmpty && erlaubteKeys.contains(k) && v.trim().isNotEmpty) {
       updated[k] = v.trim();
     }
   }
