@@ -108,12 +108,16 @@ class AnlagePdfEntry {
     required this.items,
     this.kategorie,
     this.datum,
+    this.seitenbereich,
+    this.hinweisRot,
   });
   final int nr;
   final String titel;
   final List<AnlageItem> items;
   final String? kategorie;
   final DateTime? datum;
+  final String? seitenbereich;
+  final String? hinweisRot;
 }
 
 /// Ein einzelnes Item innerhalb einer Anlage — typisch eine PDF-Datei
@@ -778,8 +782,45 @@ Future<Uint8List> buildGutachtenPdf(
     );
   }
 
+  pw.Widget? buildRotHinweisBanner(String? hinweisRot, {String? seitenInfo}) {
+    final txt = (hinweisRot ?? '').trim();
+    final info = (seitenInfo ?? '').trim();
+    if (txt.isEmpty && info.isEmpty) return null;
+    final label = [
+      if (txt.isNotEmpty) txt,
+      if (info.isNotEmpty) '($info)',
+    ].join('  ');
+    return pw.Container(
+      margin: pw.EdgeInsets.only(bottom: _mm(2.2)),
+      padding: pw.EdgeInsets.symmetric(horizontal: _mm(2.5), vertical: _mm(1.4)),
+      decoration: pw.BoxDecoration(
+        color: PdfColor.fromHex('#FEF2F2'),
+        border: pw.Border(
+          left: pw.BorderSide(color: PdfColor.fromHex('#DC2626'), width: 2.5),
+          top: pw.BorderSide(color: PdfColor.fromHex('#FECACA'), width: 0.6),
+          right: pw.BorderSide(color: PdfColor.fromHex('#FECACA'), width: 0.6),
+          bottom: pw.BorderSide(color: PdfColor.fromHex('#FECACA'), width: 0.6),
+        ),
+      ),
+      child: pw.Text(
+        label,
+        style: pw.TextStyle(
+          fontSize: 8.8,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColor.fromHex('#B91C1C'),
+        ),
+      ),
+    );
+  }
+
   // Helper: legt eine Anlagen-Inhaltsseite an.
-  pw.Page anlageSeite(pw.Widget child, {AnlagePdfEntry? anlageHeader}) {
+  pw.Page anlageSeite(
+    pw.Widget child, {
+    AnlagePdfEntry? anlageHeader,
+    String? hinweisRot,
+    String? seitenInfo,
+  }) {
+    final rotBanner = buildRotHinweisBanner(hinweisRot, seitenInfo: seitenInfo);
     if (isGericht) {
       return pw.Page(
         pageFormat: PdfPageFormat.a4,
@@ -811,7 +852,7 @@ Future<Uint8List> buildGutachtenPdf(
                           children: [
                             if (anlageHeader != null)
                               pw.Container(
-                                margin: pw.EdgeInsets.only(top: _mm(1.0), bottom: _mm(2.5)),
+                                margin: pw.EdgeInsets.only(top: _mm(1.0), bottom: _mm(2.0)),
                                 padding: pw.EdgeInsets.only(bottom: _mm(1.2)),
                                 decoration: const pw.BoxDecoration(
                                   border: pw.Border(
@@ -827,6 +868,7 @@ Future<Uint8List> buildGutachtenPdf(
                                   ),
                                 ),
                               ),
+                            ?rotBanner,
                             pw.Expanded(child: child),
                           ],
                         ),
@@ -853,6 +895,7 @@ Future<Uint8List> buildGutachtenPdf(
       build: (ctx) => pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         children: [
+          ?rotBanner,
           pw.Expanded(child: child),
           _fusszeile(ctx, data.absender),
         ],
@@ -910,7 +953,9 @@ Future<Uint8List> buildGutachtenPdf(
       final mime = item.mimeType.toLowerCase();
       final isPdf = mime.contains('pdf');
       if (isPdf) {
-        final seitenBilder = await _rasterAnlagePdf(item.bytes);
+        final selectedPages = _parseSeitenbereich(a.seitenbereich);
+        final seitenBilder =
+            await _rasterAnlagePdf(item.bytes, pages: selectedPages);
         if (seitenBilder.isEmpty) {
           addAnlagePage(
             a,
@@ -924,11 +969,17 @@ Future<Uint8List> buildGutachtenPdf(
                         fontStyle: pw.FontStyle.italic)),
               ),
               anlageHeader: isFirstPageOfAnlage ? a : null,
+              hinweisRot: a.hinweisRot,
             ),
           );
           isFirstPageOfAnlage = false;
         } else {
-          for (final bild in seitenBilder) {
+          for (var pIdx = 0; pIdx < seitenBilder.length; pIdx++) {
+            final bild = seitenBilder[pIdx];
+            final origSeite =
+                selectedPages != null && pIdx < selectedPages.length
+                    ? 'Auszug · Original-Seite ${selectedPages[pIdx] + 1}'
+                    : null;
             addAnlagePage(
               a,
               anlageSeite(
@@ -936,6 +987,8 @@ Future<Uint8List> buildGutachtenPdf(
                   child: pw.Image(bild, fit: pw.BoxFit.contain),
                 ),
                 anlageHeader: isFirstPageOfAnlage ? a : null,
+                hinweisRot: a.hinweisRot,
+                seitenInfo: origSeite,
               ),
             );
             isFirstPageOfAnlage = false;
@@ -982,6 +1035,7 @@ Future<Uint8List> buildGutachtenPdf(
                 ],
               ),
               anlageHeader: isFirstPageOfAnlage ? a : null,
+              hinweisRot: a.hinweisRot,
             ),
           );
           isFirstPageOfAnlage = false;
@@ -1021,10 +1075,45 @@ Future<Uint8List> buildGutachtenPdf(
 /// Rastert ein Anlagen-PDF Seite für Seite zu Bildern, damit wir sie ohne
 /// Page-Merging in unser Gutachten-PDF einbetten können. Liefert eine
 /// leere Liste, wenn die Bytes nicht geladen werden können.
-Future<List<pw.MemoryImage>> _rasterAnlagePdf(Uint8List pdfBytes) async {
+/// Parst eine 1-basierte Seitenbereich-Angabe (z. B. "1, 3-5, 8") in eine
+/// sortierte 0-basierte Seitenliste für `Printing.raster(..., pages: ...)`.
+/// Gibt `null` zurück, wenn kein gültiger Bereich angegeben ist (= alle Seiten).
+List<int>? _parseSeitenbereich(String? spec) {
+  final raw = (spec ?? '').trim();
+  if (raw.isEmpty) return null;
+  final pages = <int>{};
+  for (final part in raw.split(RegExp(r'[,;]+'))) {
+    final token = part.trim();
+    if (token.isEmpty) continue;
+    final rangeMatch = RegExp(r'^(\d+)\s*[-–]\s*(\d+)$').firstMatch(token);
+    if (rangeMatch != null) {
+      final start = int.tryParse(rangeMatch.group(1)!);
+      final end = int.tryParse(rangeMatch.group(2)!);
+      if (start != null && end != null && start >= 1 && end >= start) {
+        final cappedEnd = end > start + 100 ? start + 100 : end;
+        for (var p = start; p <= cappedEnd; p++) {
+          pages.add(p - 1);
+        }
+      }
+    } else {
+      final single = int.tryParse(token);
+      if (single != null && single >= 1) {
+        pages.add(single - 1);
+      }
+    }
+  }
+  if (pages.isEmpty) return null;
+  final sorted = pages.toList()..sort();
+  return sorted;
+}
+
+Future<List<pw.MemoryImage>> _rasterAnlagePdf(
+  Uint8List pdfBytes, {
+  List<int>? pages,
+}) async {
   final result = <pw.MemoryImage>[];
   try {
-    await for (final raster in Printing.raster(pdfBytes, dpi: 144)) {
+    await for (final raster in Printing.raster(pdfBytes, pages: pages, dpi: 144)) {
       final png = await raster.toPng();
       result.add(pw.MemoryImage(png));
     }

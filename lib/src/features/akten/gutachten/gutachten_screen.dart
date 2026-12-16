@@ -280,6 +280,7 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
   bool _linksImPdfAktiv = true;
   bool _doppelseitig = true;
   bool _notizrandLinien = true;
+  bool _mitAnlagen = true;
   late Map<String, String> _abschnitte;
 
   /// Separate Controller pro Abschnitts-Textarea, damit Cursor &
@@ -347,6 +348,9 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
     }
     if (_abschnitte.containsKey('_opt_notizrand_linien')) {
       _notizrandLinien = _abschnitte['_opt_notizrand_linien'] != 'false';
+    }
+    if (_abschnitte.containsKey('_opt_mit_anlagen')) {
+      _mitAnlagen = _abschnitte['_opt_mit_anlagen'] != 'false';
     }
     // Beim Initialisieren extrahieren wir aus jedem Abschnitt den
     // anzeigbaren Plain-Text und merken uns separat das volle Quill-Delta
@@ -1457,73 +1461,72 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
     // Lichtbild-Inline-Fotos (mit `gutachtenAbschnitt`) bleiben weiter im
     // Abschnittstext und tauchen NICHT in den Anhängen auf.
     final anlagen = <AnlagePdfEntry>[];
-    var anlageNr = 1;
-    // Alle dem Gutachten zugeordneten Fotos kommen in die Lichtbildanlage —
-    // unabhängig davon, ob sie zusätzlich inline in einem Abschnitt
-    // referenziert sind. Damit ist der Anhang vollständig und der Leser
-    // findet jedes erwähnte Bild auch hinten gesammelt.
-    final fotoItems = lichtbilder
-        .map((l) => AnlageItem(
-              bytes: l.bytes,
-              mimeType: 'image/png',
-              caption: [
-                if ((l.titel ?? '').isNotEmpty) l.titel,
-                if ((l.raum ?? '').isNotEmpty) l.raum,
-                if ((l.beschreibung ?? '').isNotEmpty) l.beschreibung,
-              ].whereType<String>().where((s) => s.isNotEmpty).join(' — '),
-            ))
-        .toList();
-    if (fotoItems.isNotEmpty) {
-      anlagen.add(AnlagePdfEntry(
-        nr: anlageNr++,
-        titel: 'Lichtbilddokumentation',
-        items: fotoItems,
-      ));
-    }
-    if (_isEdit) {
-      final db = ref.read(appDatabaseProvider);
-      final dbGutachten = await (db.select(db.gutachten)
-            ..where((t) => t.id.equals(widget.gutachten!.id)))
-          .getSingleOrNull();
-      // anlagenFromJson liefert bereits nach `nr` sortiert.
-      final liste = anlagenFromJson(dbGutachten?.anlagenJson);
-      for (final a in liste) {
-        final dok = await (db.select(db.dokumente)
-              ..where((t) => t.id.equals(a.dokumentId)))
-            .getSingleOrNull();
-        if (dok == null) continue;
-        // Sicherheits-Check: Keine Dokumente fremder Akten ins Gutachten einbinden!
-        if (_auftragId != null && dok.auftragId != null && dok.auftragId != _auftragId) {
-          continue;
-        }
-        Uint8List? bytes;
-        if (dok.daten != null && dok.daten!.isNotEmpty) {
-          bytes = dok.daten;
-        } else if ((dok.storageUrl ?? '').isNotEmpty) {
-          try {
-            final resp = await http.get(Uri.parse(dok.storageUrl!));
-            if (resp.statusCode == 200) bytes = resp.bodyBytes;
-          } catch (_) {}
-        }
-        // Auch ohne Bytes immer eine Anlage erzeugen — die Deckseite
-        // erscheint trotzdem („Anlage N — Titel"), damit der Anwender
-        // erkennt, dass die Datei zwar referenziert ist, aber der
-        // tatsächliche Inhalt fehlt (z. B. Demo-Dokumente ohne PDF-
-        // Daten oder offline gestellter Storage).
-        final items = <AnlageItem>[];
-        if (bytes != null && bytes.isNotEmpty) {
-          items.add(AnlageItem(
-            bytes: bytes,
-            mimeType: dok.mimeType ?? 'application/octet-stream',
-          ));
-        }
+    if (_mitAnlagen) {
+      var anlageNr = 1;
+      // Alle dem Gutachten zugeordneten Fotos kommen in die Lichtbildanlage —
+      // unabhängig davon, ob sie zusätzlich inline in einem Abschnitt
+      // referenziert sind. Damit ist der Anhang vollständig und der Leser
+      // findet jedes erwähnte Bild auch hinten gesammelt.
+      final fotoItems = lichtbilder
+          .map((l) => AnlageItem(
+                bytes: l.bytes,
+                mimeType: 'image/png',
+                caption: [
+                  if ((l.titel ?? '').isNotEmpty) l.titel,
+                  if ((l.raum ?? '').isNotEmpty) l.raum,
+                  if ((l.beschreibung ?? '').isNotEmpty) l.beschreibung,
+                ].whereType<String>().where((s) => s.isNotEmpty).join(' — '),
+              ))
+          .toList();
+      if (fotoItems.isNotEmpty) {
         anlagen.add(AnlagePdfEntry(
           nr: anlageNr++,
-          titel: a.titel,
-          items: items,
-          kategorie: a.kategorie,
-          datum: a.datum ?? dok.datum,
+          titel: 'Lichtbilddokumentation',
+          items: fotoItems,
         ));
+      }
+      if (_isEdit) {
+        final db = ref.read(appDatabaseProvider);
+        final dbGutachten = await (db.select(db.gutachten)
+              ..where((t) => t.id.equals(widget.gutachten!.id)))
+            .getSingleOrNull();
+        // anlagenFromJson liefert bereits nach `nr` sortiert.
+        final liste = anlagenFromJson(dbGutachten?.anlagenJson);
+        for (final a in liste) {
+          final dok = await (db.select(db.dokumente)
+                ..where((t) => t.id.equals(a.dokumentId)))
+              .getSingleOrNull();
+          if (dok == null) continue;
+          // Sicherheits-Check: Keine Dokumente fremder Akten ins Gutachten einbinden!
+          if (_auftragId != null && dok.auftragId != null && dok.auftragId != _auftragId) {
+            continue;
+          }
+          Uint8List? bytes;
+          if (dok.daten != null && dok.daten!.isNotEmpty) {
+            bytes = dok.daten;
+          } else if ((dok.storageUrl ?? '').isNotEmpty) {
+            try {
+              final resp = await http.get(Uri.parse(dok.storageUrl!));
+              if (resp.statusCode == 200) bytes = resp.bodyBytes;
+            } catch (_) {}
+          }
+          final items = <AnlageItem>[];
+          if (bytes != null && bytes.isNotEmpty) {
+            items.add(AnlageItem(
+              bytes: bytes,
+              mimeType: dok.mimeType ?? 'application/octet-stream',
+            ));
+          }
+          anlagen.add(AnlagePdfEntry(
+            nr: anlageNr++,
+            titel: a.titel,
+            items: items,
+            kategorie: a.kategorie,
+            datum: a.datum ?? dok.datum,
+            seitenbereich: a.seitenbereich,
+            hinweisRot: a.hinweisRot,
+          ));
+        }
       }
     }
 
@@ -1598,6 +1601,7 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
         '_opt_links': _linksImPdfAktiv ? 'true' : 'false',
         '_opt_doppelseitig': _doppelseitig ? 'true' : 'false',
         '_opt_notizrand_linien': _notizrandLinien ? 'true' : 'false',
+        '_opt_mit_anlagen': _mitAnlagen ? 'true' : 'false',
       };
 
   Future<void> _save({bool silent = false}) async {
@@ -1934,8 +1938,31 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
               _planeAutoSave();
             },
             tooltip: _linksImPdfAktiv
-                ? 'Hyperlinks zu Normen und Fundstellen sind im PDF aktiv & anklickbar.'
-                : 'PDF wird im neutralen Druckstil ohne anklickbare Links generiert.',
+                ? 'Belege & Quellen im PDF als klickbare Links mit temporärer gelber Markierung.'
+                : 'Reine Druckversion ohne klickbare Links.',
+          ),
+          const SizedBox(width: 6),
+          FilterChip(
+            avatar: Icon(
+              _mitAnlagen ? Icons.attach_file : Icons.file_copy_outlined,
+              size: 15,
+              color: _mitAnlagen ? const Color(0xFF1A56DB) : Colors.grey.shade600,
+            ),
+            label: Text(
+              _mitAnlagen ? 'Mit Anlagen' : 'Ohne Anlagen',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: _mitAnlagen ? FontWeight.w600 : FontWeight.normal,
+              ),
+            ),
+            selected: _mitAnlagen,
+            onSelected: (val) {
+              setState(() => _mitAnlagen = val);
+              _planeAutoSave();
+            },
+            tooltip: _mitAnlagen
+                ? 'Gutachten-PDF inkl. aller ausgewählten Anlagen-Seiten erzeugen.'
+                : 'Gutachten-PDF nur als Haupttext (ohne angehängte Anlagen-Seiten) erzeugen.',
           ),
           const SizedBox(width: 8),
           OutlinedButton.icon(
@@ -3572,6 +3599,8 @@ class _AnlagenAusAktePickerState
     extends ConsumerState<_AnlagenAusAktePicker> {
   Set<int> _fotoIds = {};
   Set<int> _dokIds = {};
+  final Map<int, String> _seitenByDokId = {};
+  final Map<int, String> _hinweisRotByDokId = {};
   List<Foto> _fotos = const [];
   List<DokumenteData> _dokumente = const [];
   bool _laden = true;
@@ -3608,9 +3637,16 @@ class _AnlagenAusAktePickerState
           .where((f) => f.gutachtenId == widget.gutachtenId)
           .map((f) => f.id)
           .toSet();
-      _dokIds = anlagenFromJson(gutachten?.anlagenJson)
-          .map((a) => a.dokumentId)
-          .toSet();
+      final bestehendeAnlagen = anlagenFromJson(gutachten?.anlagenJson);
+      _dokIds = bestehendeAnlagen.map((a) => a.dokumentId).toSet();
+      for (final a in bestehendeAnlagen) {
+        if ((a.seitenbereich ?? '').isNotEmpty) {
+          _seitenByDokId[a.dokumentId] = a.seitenbereich!;
+        }
+        if ((a.hinweisRot ?? '').isNotEmpty) {
+          _hinweisRotByDokId[a.dokumentId] = a.hinweisRot!;
+        }
+      }
       _laden = false;
     });
   }
@@ -3642,6 +3678,8 @@ class _AnlagenAusAktePickerState
         titel: d.titel ?? 'Dokument',
         kategorie: d.kategorie,
         datum: d.datum,
+        seitenbereich: _seitenByDokId[d.id],
+        hinweisRot: _hinweisRotByDokId[d.id],
       ));
     }
     await (db.update(db.gutachten)
@@ -3742,7 +3780,7 @@ class _AnlagenAusAktePickerState
                             titel: 'Dokumente der Akte',
                             leer: 'Keine Dokumente.',
                             children: [
-                              for (final d in _dokumente)
+                              for (final d in _dokumente) ...[
                                 CheckboxListTile(
                                   dense: true,
                                   value: _dokIds.contains(d.id),
@@ -3762,6 +3800,52 @@ class _AnlagenAusAktePickerState
                                       '${DateFormat('dd.MM.yyyy', 'de').format(d.datum)} · ${d.kategorie ?? ''}',
                                       style: const TextStyle(fontSize: 11)),
                                 ),
+                                if (_dokIds.contains(d.id))
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        48, 0, 12, 8),
+                                    child: Column(
+                                      children: [
+                                        TextFormField(
+                                          initialValue:
+                                              _seitenByDokId[d.id] ?? '',
+                                          onChanged: (v) =>
+                                              _seitenByDokId[d.id] = v.trim(),
+                                          style: const TextStyle(fontSize: 12),
+                                          decoration: const InputDecoration(
+                                            isDense: true,
+                                            labelText:
+                                                'Wesentliche Seiten (optional, z. B. 1, 3-5)',
+                                            border: OutlineInputBorder(),
+                                            contentPadding:
+                                                EdgeInsets.symmetric(
+                                                    horizontal: 8, vertical: 7),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        TextFormField(
+                                          initialValue:
+                                              _hinweisRotByDokId[d.id] ?? '',
+                                          onChanged: (v) =>
+                                              _hinweisRotByDokId[d.id] =
+                                                  v.trim(),
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              color: Color(0xFFB91C1C)),
+                                          decoration: const InputDecoration(
+                                            isDense: true,
+                                            labelText:
+                                                'Roter Norm-/Beleg-Hinweis (optional, z. B. Beleg [Q6] · DIN EN ISO 1461)',
+                                            border: OutlineInputBorder(),
+                                            contentPadding:
+                                                EdgeInsets.symmetric(
+                                                    horizontal: 8, vertical: 7),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
                             ],
                           ),
                         ),

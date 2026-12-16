@@ -690,6 +690,8 @@ class GutachtenAnlage {
     required this.titel,
     this.kategorie,
     this.datum,
+    this.seitenbereich,
+    this.hinweisRot,
   });
   final int nr;
   final int dokumentId;
@@ -697,12 +699,24 @@ class GutachtenAnlage {
   final String? kategorie;
   final DateTime? datum;
 
+  /// Optionale Seitenauswahl für PDF-Anlagen (z. B. "1, 3-5"), damit nur die
+  /// wesentlichen Seiten ins Gutachten-PDF übernommen werden.
+  final String? seitenbereich;
+
+  /// Optionaler roter Hinweis-/Norm-Balken oben auf den Anlagen-Seiten
+  /// (z. B. "Beleg [Q6] · Auszug aus DIN EN ISO 1461:2022-12, Abschn. 6.1 & 6.3").
+  final String? hinweisRot;
+
   Map<String, dynamic> toJson() => {
         'nr': nr,
         'dokumentId': dokumentId,
         'titel': titel,
         if (kategorie != null) 'kategorie': kategorie,
         if (datum != null) 'datum': datum!.toIso8601String(),
+        if ((seitenbereich ?? '').trim().isNotEmpty)
+          'seitenbereich': seitenbereich!.trim(),
+        if ((hinweisRot ?? '').trim().isNotEmpty)
+          'hinweisRot': hinweisRot!.trim(),
       };
 
   static GutachtenAnlage? fromJson(Map<String, dynamic> j) {
@@ -717,6 +731,8 @@ class GutachtenAnlage {
       titel: titel,
       kategorie: j['kategorie']?.toString(),
       datum: dat is String ? DateTime.tryParse(dat) : null,
+      seitenbereich: j['seitenbereich']?.toString(),
+      hinweisRot: j['hinweisRot']?.toString(),
     );
   }
 }
