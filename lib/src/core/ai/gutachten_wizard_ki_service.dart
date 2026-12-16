@@ -793,3 +793,182 @@ Deine Aufgabe:
     formelBloecke: formelBloecke,
   );
 }
+
+class KiGutachtenRevisionResult {
+  const KiGutachtenRevisionResult({
+    required this.zusammenfassung,
+    required this.geaenderteAbschnitte,
+  });
+
+  final String zusammenfassung;
+  final Map<String, String> geaenderteAbschnitte;
+}
+
+/// Überarbeitet gezielt einzelne Abschnitte eines bestehenden Gutachtenentwurfs
+/// anhand einer natürlichen Chat-Anweisung (optional inkl. neuer Fotos & Normen-RAG).
+Future<KiGutachtenRevisionResult> ueberarbeiteGutachtenPerChat({
+  required WidgetRef ref,
+  required String anweisung,
+  required Map<String, String> aktuelleAbschnitte,
+  List<({String rolle, String text})> chatVerlauf = const [],
+  List<KiWizardFileInput> zusaetzlicheFotos = const [],
+  String? objektKontext,
+  void Function(String statusText)? onStatus,
+}) async {
+  final repo = ref.read(einstellungenRepositoryProvider);
+  final sachgebiet = await repo.getOr(
+      SettingsKeys.svSachgebiet, 'Bauwesen / Metallbau / Fassadenbau');
+  final modellId = await getKiModell(repo, KiAufgabe.juristisch);
+
+  // Optional: Normen-Datenbank abfragen, falls in der Anweisung fachliche/normative Bezüge stecken
+  var ragKontext = '';
+  try {
+    final user = ref.read(authServiceProvider).currentUser;
+    final idToken = await user?.getIdToken();
+    if (idToken != null && idToken.isNotEmpty) {
+      onStatus?.call('Prüfe Normen-Datenbank auf passende Fundstellen …');
+      final orgId =
+          ref.read(currentOrgIdProvider).valueOrNull ?? '9nqw2lD3tKwI4cWYD1S9';
+      final resp = await http
+          .post(
+            Uri.parse(_kNormChatHttpUrl),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({
+              'mode': 'wizard_rag',
+              'orgId': orgId,
+              'suchbegriffe': [anweisung],
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode == 200) {
+        final body = jsonDecode(resp.body);
+        if (body is Map<String, dynamic>) {
+          ragKontext = (body['normenKontext'] ?? '').toString();
+        }
+      }
+    }
+  } catch (_) {}
+
+  onStatus?.call('KI überarbeitet die betroffenen Gutachten-Abschnitte …');
+
+  final schema = Schema.object(
+    properties: {
+      'zusammenfassung': Schema.string(
+        description:
+            'Kurze, klare deutsche Zusammenfassung, welche Änderungen in welchen Abschnitten vorgenommen wurden (oder Antwort auf eine Rückfrage).',
+      ),
+      'geaenderteAbschnitte': Schema.array(
+        description:
+            'Nur die tatsächlich geänderten Abschnitte (unveränderte Abschnitte NICHT aufnehmen!).',
+        items: Schema.object(
+          properties: {
+            'key': Schema.string(
+              description:
+                  'Exakter Abschnitt-Key (z. B. s_auftrag, s_grundlage, s_situation, s_objekt, s_feststellungen, s_massnahmen, s_kosten, s_beweisfragen, s_fazit, s_normenverzeichnis, s_anlagen).',
+            ),
+            'inhalt': Schema.string(
+              description:
+                  'Vollständiger neuer Text dieses Abschnitts (nicht nur ein Snippet, sondern der komplette überarbeitete Abschnitt, inkl. bestehender Tabellen, [[FORMEL_BLOCK_JSON:...]] und Quellenmarker [Q...]/[A...]/[OT]).',
+            ),
+          },
+        ),
+      ),
+    },
+  );
+
+  final systemPrompt = '''
+Du bist ein öffentlich bestellter und vereidigter Sachverständiger ($sachgebiet) und überarbeitest einen bestehenden Gutachtenentwurf präzise nach den Anweisungen des Sachverständigen.
+
+REGELN:
+1. Ändere NUR die Abschnitte, die von der Anweisung des Nutzers betroffen sind. Unveränderte Abschnitte gibst du NICHT in `geaenderteAbschnitte` zurück.
+2. Für jeden geänderten Abschnitt gibst du den VOLLSTÄNDIGEN überarbeiteten Text dieses Abschnitts zurück (behalte alle nicht betroffenen Teile, Tabellen, `[[FORMEL_BLOCK_JSON:...]]`-Marker, `[[NEWPAGE]]` und Quellenkürzel `[Q...]`, `[A...]`, `[OT]` sauber bei).
+3. Wenn der Nutzer eine Zahl/Position in der Kostenschätzung ändert, rechne Netto-Summe, 19 % USt. und Brutto-Summe exakt neu durch und aktualisiere bei Bedarf auch die Kostenangabe in `s_beweisfragen` / `s_fazit`.
+4. Nutze die bereitgestellten Auszüge aus der eigenen Normen-Datenbank vorrangig. Verwende KEIN LaTeX (nur normale Unicode-Zeichen wie ≥, ≤, °C, mm², ±).
+5. Wenn zusätzliche Fotos der Bausituation angehängt wurden, werte sie fachtechnisch aus und integriere die Befunde sachlich in den passenden Abschnitt.
+''';
+
+  final model = getVertexGenerativeModel(
+    modelId: modellId,
+    systemInstruction: Content.system(systemPrompt),
+    generationConfig: GenerationConfig(
+      temperature: 0.2,
+      maxOutputTokens: 16384,
+      responseMimeType: 'application/json',
+      responseSchema: schema,
+    ),
+  );
+
+  final buf = StringBuffer();
+  if ((objektKontext ?? '').trim().isNotEmpty) {
+    buf.writeln('GUTACHTEN-KONTEXT: ${objektKontext!.trim()}\n');
+  }
+  buf.writeln('=== AKTUELLE GUTACHTEN-ABSCHNITTE ===');
+  for (final e in aktuelleAbschnitte.entries) {
+    if (e.key.startsWith('_opt_')) continue;
+    final txt = e.value.trim();
+    if (txt.isEmpty) continue;
+    buf.writeln('\n--- [${e.key}] ---\n$txt');
+  }
+  if (ragKontext.isNotEmpty) {
+    buf.writeln('\n=== VERIFIZIERTE AUSZÜGE AUS EIGENER NORMEN-DATENBANK ===\n$ragKontext');
+  }
+  if (chatVerlauf.isNotEmpty) {
+    buf.writeln('\n=== BISHERIGER ÜBERARBEITUNGS-CHAT ===');
+    for (final t in chatVerlauf.take(8)) {
+      buf.writeln('${t.rolle == 'user' ? 'Nutzer' : 'KI'}: ${t.text}');
+    }
+  }
+  buf.writeln('\n=== NEUE ANWEISUNG DES SACHVERSTÄNDIGEN ===\n$anweisung');
+
+  final parts = <Part>[TextPart(buf.toString())];
+  for (var i = 0; i < zusaetzlicheFotos.length; i++) {
+    final f = zusaetzlicheFotos[i];
+    if (f.bytes.isNotEmpty && f.bytes.length <= 12 * 1024 * 1024) {
+      parts.add(TextPart('ZUSÄTZLICHES FOTO ${i + 1}: ${f.filename}'));
+      parts.add(InlineDataPart(f.mimeType, f.bytes));
+    }
+  }
+
+  final resp = await model.generateContent([Content.multi(parts)]);
+  try {
+    final logger = ref.read(kiUsageLoggerProvider);
+    final email = ref.read(authServiceProvider).currentUser?.email;
+    await logger.log(
+      aufgabe: KiAufgabe.juristisch,
+      modellId: modellId,
+      usage: resp.usageMetadata,
+      userEmail: email,
+    );
+  } catch (_) {}
+
+  var raw = (resp.text ?? '').trim();
+  raw = raw
+      .replaceAll(RegExp(r'^```json\s*'), '')
+      .replaceAll(RegExp(r'\s*```$'), '');
+  if (raw.isEmpty) {
+    throw Exception('Leere Antwort vom KI-Modell.');
+  }
+  final decoded = jsonDecode(raw);
+  if (decoded is! Map<String, dynamic>) {
+    throw Exception('Ungültiges JSON-Format vom KI-Modell.');
+  }
+  final summary = (decoded['zusammenfassung'] ?? 'Gutachten aktualisiert.')
+      .toString()
+      .trim();
+  final updated = <String, String>{};
+  for (final item in ((decoded['geaenderteAbschnitte'] as List?) ?? const [])) {
+    if (item is! Map) continue;
+    final k = (item['key'] ?? '').toString().trim();
+    final v = (item['inhalt'] ?? '').toString();
+    if (k.isNotEmpty && v.trim().isNotEmpty) {
+      updated[k] = v.trim();
+    }
+  }
+  return KiGutachtenRevisionResult(
+    zusammenfassung: summary,
+    geaenderteAbschnitte: updated,
+  );
+}

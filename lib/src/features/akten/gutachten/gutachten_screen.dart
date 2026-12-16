@@ -43,6 +43,7 @@ import '../../../shared/pdf/pdf_preview_dialog.dart';
 import '../../../shared/richtext/quill_editor.dart';
 import '../../../shared/widgets/badges.dart';
 import '../../../shared/widgets/module_scaffold.dart';
+import 'gutachten_ki_chat_dialog.dart';
 import 'gutachten_repository.dart';
 import 'gutachten_verzeichnisse_generator.dart';
 import 'ki_gutachten_wizard_dialog.dart';
@@ -1965,6 +1966,36 @@ class _GutachtenEditorState extends ConsumerState<_GutachtenEditor> {
                 : 'Gutachten-PDF nur als Haupttext (ohne angehängte Anlagen-Seiten) erzeugen.',
           ),
           const SizedBox(width: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.auto_awesome,
+                size: 16, color: Color(0xFFF25C1F)),
+            label: const Text('KI-Chat'),
+            onPressed: _saving
+                ? null
+                : () => showGutachtenKiChatDialog(
+                      context,
+                      objektKontext: [
+                        _nummer.text.trim(),
+                        _titel.text.trim(),
+                        _bezeichnung.text.trim(),
+                      ].where((s) => s.isNotEmpty).join(' · '),
+                      getAktuelleAbschnitte: _currentAbschnitte,
+                      onAbschnitteAktualisiert: (geaendert) {
+                        setState(() {
+                          for (final e in geaendert.entries) {
+                            final ctrl = _sektionCtrls[e.key];
+                            if (ctrl != null) {
+                              ctrl.text = e.value;
+                              _abschnitte[e.key] = e.value;
+                              _richDeltas.remove(e.key);
+                            }
+                          }
+                        });
+                        _planeAutoSave();
+                      },
+                    ),
+          ),
+          const SizedBox(width: 6),
           OutlinedButton.icon(
             icon: const Icon(Icons.remove_red_eye_outlined, size: 16),
             label: const Text('Vorschau'),

@@ -19,6 +19,7 @@ import '../auftraege/auftraege_repository.dart';
 import '../dokumente/dokumente_repository.dart';
 import '../gerichtssache/beweisfragen.dart';
 import '../kunden/kunden_repository.dart';
+import 'gutachten_ki_chat_dialog.dart';
 import 'gutachten_repository.dart';
 import 'gutachten_screen.dart';
 import 'gutachten_verzeichnisse_generator.dart';
@@ -2514,6 +2515,34 @@ class _KiGutachtenWizardDialogState
               icon: const Icon(Icons.arrow_back, size: 16),
               label: const Text('Zurück'),
             ),
+          if (_step >= 2 && !_analyzing && !_saving) ...[
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: () => showGutachtenKiChatDialog(
+                context,
+                objektKontext: [
+                  _betreffCtrl.text.trim(),
+                  _gerichtsAzCtrl.text.trim(),
+                  _objektStrasseCtrl.text.trim(),
+                  _objektOrtCtrl.text.trim(),
+                ].where((s) => s.isNotEmpty).join(' · '),
+                getAktuelleAbschnitte: () => {
+                  for (final e in _abschnittCtrls.entries) e.key: e.value.text,
+                },
+                onAbschnitteAktualisiert: (geaendert) {
+                  setState(() {
+                    for (final e in geaendert.entries) {
+                      final ctrl = _abschnittCtrls[e.key];
+                      if (ctrl != null) ctrl.text = e.value;
+                    }
+                  });
+                },
+              ),
+              icon: const Icon(Icons.auto_awesome,
+                  size: 16, color: Color(0xFFF25C1F)),
+              label: const Text('KI-Chat: Entwurf anpassen'),
+            ),
+          ],
           const Spacer(),
           TextButton(
             onPressed: (_analyzing || _saving)
