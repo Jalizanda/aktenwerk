@@ -3,8 +3,10 @@ import 'dart:typed_data';
 
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
 import '../../data/sync/auth_service.dart';
+import '../../data/sync/org_service.dart';
 import '../../features/akten/gutachten/gutachten_wysiwyg_embeds.dart';
 import '../../features/system/einstellungen/einstellungen_repository.dart';
 import 'ki_modelle.dart';
@@ -412,6 +414,129 @@ Schema _buildWizardSchema() => Schema.object(
       },
     );
 
+const _kNormChatHttpUrl = 'https://normchathttp-ej6fczj3la-ew.a.run.app';
+
+class _WizardRagResult {
+  const _WizardRagResult({
+    this.normenKontext = '',
+    this.stichtagHinweise = const [],
+    this.ausfuehrungsjahr,
+    this.anzahlChunks = 0,
+  });
+
+  final String normenKontext;
+  final List<String> stichtagHinweise;
+  final int? ausfuehrungsjahr;
+  final int anzahlChunks;
+}
+
+Future<_WizardRagResult> _fetchWizardNormenRag({
+  required WidgetRef ref,
+  required List<KiWizardFileInput> docFiles,
+  required String freitextNotizen,
+  void Function(String statusText)? onStatus,
+}) async {
+  try {
+    final user = ref.read(authServiceProvider).currentUser;
+    if (user == null) return const _WizardRagResult();
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) return const _WizardRagResult();
+    final orgId = ref.read(currentOrgIdProvider).valueOrNull ?? '9nqw2lD3tKwI4cWYD1S9';
+
+    // 1) Schneller Vorlauf: Beweisfragen-Themen & Ausführungsjahr extrahieren
+    onStatus?.call('Ermittle Fachbegriffe & Ausführungsjahr für Normen-Abgleich …');
+    final preParts = <Part>[
+      TextPart(
+        'Extrahiere aus den Unterlagen/Notizen als reines JSON:\n'
+        '{"ausfuehrungsjahr": 2024 oder null, "suchbegriffe": ["max. 8 präzise Suchfragen zu Beweisfragen, Mängeln, Bauteilen und Normen"]}\n'
+        'Notizen:\n${freitextNotizen.trim()}',
+      ),
+    ];
+    for (final d in docFiles.take(3)) {
+      if (d.bytes.isNotEmpty && d.bytes.length <= 12 * 1024 * 1024) {
+        preParts.add(InlineDataPart(d.mimeType, d.bytes));
+      }
+    }
+
+    int? ausfuehrungsjahr;
+    var suchbegriffe = <String>[];
+    try {
+      final fastModel = getVertexGenerativeModel(
+        modelId: 'gemini-2.5-flash',
+        generationConfig: GenerationConfig(
+          temperature: 0.0,
+          maxOutputTokens: 1024,
+          responseMimeType: 'application/json',
+        ),
+      );
+      final preResp = await fastModel.generateContent([Content.multi(preParts)]);
+      final preRaw = (preResp.text ?? '').trim();
+      if (preRaw.isNotEmpty) {
+        final decoded = jsonDecode(preRaw);
+        if (decoded is Map<String, dynamic>) {
+          final yr = decoded['ausfuehrungsjahr'];
+          if (yr is int && yr >= 1980 && yr <= 2035) {
+            ausfuehrungsjahr = yr;
+          } else if (yr is String) {
+            final parsedYr = int.tryParse(yr.trim());
+            if (parsedYr != null && parsedYr >= 1980 && parsedYr <= 2035) {
+              ausfuehrungsjahr = parsedYr;
+            }
+          }
+          suchbegriffe = ((decoded['suchbegriffe'] as List?) ?? const [])
+              .map((e) => e.toString().trim())
+              .where((e) => e.length >= 4)
+              .take(8)
+              .toList();
+        }
+      }
+    } catch (_) {
+      // Fallback: Suchbegriffe direkt aus Freitext-Notizen ableiten
+      if (freitextNotizen.trim().isNotEmpty) {
+        suchbegriffe = [freitextNotizen.trim().substring(0, freitextNotizen.trim().length.clamp(0, 400))];
+      }
+    }
+
+    if (suchbegriffe.isEmpty) return const _WizardRagResult();
+
+    // 2) Eigene Normen-Datenbank (73.000+ Textstellen) inkl. Stichtags-Prüfung abfragen
+    final stichtagLabel = ausfuehrungsjahr != null ? ' (Stichtag $ausfuehrungsjahr)' : '';
+    onStatus?.call('Durchsuche eigene Normen-Datenbank$stichtagLabel …');
+
+    final resp = await http
+        .post(
+          Uri.parse(_kNormChatHttpUrl),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $idToken',
+          },
+          body: jsonEncode({
+            'mode': 'wizard_rag',
+            'orgId': orgId,
+            'suchbegriffe': suchbegriffe,
+            'ausfuehrungsjahr': ?ausfuehrungsjahr,
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+
+    if (resp.statusCode != 200) return const _WizardRagResult();
+    final body = jsonDecode(resp.body);
+    if (body is! Map<String, dynamic>) return const _WizardRagResult();
+
+    return _WizardRagResult(
+      normenKontext: (body['normenKontext'] ?? '').toString(),
+      stichtagHinweise: ((body['stichtagHinweise'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      ausfuehrungsjahr: ausfuehrungsjahr,
+      anzahlChunks: (body['anzahlChunks'] is int) ? body['anzahlChunks'] as int : 0,
+    );
+  } catch (_) {
+    // Non-blocking: Wizard funktioniert auch offline / ohne RAG-Treffer weiter
+    return const _WizardRagResult();
+  }
+}
+
 Future<KiWizardResult> analysiereUnterlagenFuerGutachten({
   required WidgetRef ref,
   required List<KiWizardFileInput> files,
@@ -433,7 +558,9 @@ Deine Aufgabe:
 3. Extrahiere alle Beweisfragen wortwörtlich aus dem Beweisbeschluss / Auftrag.
 4. Werte jedes übergebene Foto fachtechnisch aus (prägnanter Fachtitel, Raum/Bauteil, sachliche Befundbeschreibung, empfohlener Abschnitt `s_objekt` oder `s_feststellungen`).
 5. Bestimme alle einschlägigen DIN-/EN-Normen, technischen Richtlinien (z. B. HBO, ASR A2.1, H-VV TB, DIN 18065, DIN EN 1991-1-1/NA, DIN EN 1993-1-1, DIN EN ISO 1461, DIN 18008, DIN 4108-2, RAL-Leitfaden) und Herstellervorschriften.
-6. Erstelle für technische/statische/bauphysikalische Berechnungen strukturierte Einträge in `formelBloecke` (mit `title`, `subtitle`, `steps` inkl. `label`, `expr`, `unit`, `badge`, `badgeColor` und `conclusion`), damit diese automatisch als visuelle Formel-Karten gerendert werden.
+   - Nutze VORRANGIG die unten bereitgestellten **VERIFIZIERTEN AUSZÜGE AUS DER EIGENEN NORMEN-DATENBANK** samt exakter Ausgabedaten, Abschnitts- und Seitenzahlen!
+   - **STICHTAGSPRINZIP (SEHR WICHTIG):** Maßgeblich für die technische Beurteilung sind die allgemein anerkannten Regeln der Technik zum Zeitpunkt der Ausführung/Abnahme (Ausführungsjahr). Wenn die Normen-Datenbank neuere Nachfolgeausgaben nach dem Ausführungsjahr ausweist, zitiere die zum Ausführungsjahr gültige Ausgabe und füge in `s_grundlage` am Ende von Abschnitt 2 einen kurzen Absatz „**Hinweis zu den Normausgaben:** Maßgeblich für die Beurteilung sind die allgemein anerkannten Regeln der Technik zum Zeitpunkt der Ausführung im Jahr …“ ein (mit Nennung der inzwischen aktualisierten Ausgaben).
+6. Erstelle für technische/statische/bauphysikalische Berechnungen strukturierte Einträge in `formelBloecke` (mit `title`, `subtitle`, `steps` inkl. `label`, `expr`, `unit`, `badge`, `badgeColor` und `conclusion`), damit diese automatisch als visuelle Formel-Karten mit echten Bruchstrichen gerendert werden. Schreibe Brüche in `expr` sauber mit `/` (z. B. `M_pl,Rd = (W_pl · f_y,k) / γ_M0 = 1,34 kNm`, `η = M_Ed / M_pl,Rd = 1,63 / 1,34 = 1,22 (122 %)`).
 7. Formuliere alle 13 Gutachten-Abschnitte (`abschnitte`) so hochwertig, präzise, sachlich und strukturiert aus, dass daraus direkt ein druckfertiges Gerichtsgutachten auf Referenz-Niveau entsteht:
    - Zitiere Akten- und Dokumentenfundstellen im Text mit `[A1]`, `[A1, S. ...]`, `[A2]`, Feststellungen vom Ortstermin mit `[OT]` und Normen/Fachregeln mit `[Q1]`, `[Q2]` usw. (unsere Verzeichnis-Engine und PDF-Quellenmarkierung verlinken diese automatisch).
    - `s_auftrag` (I. Auftrag und Beweisfragen): Herleitung des Auftrags, Beweisbeschluss und vollständige, wortgetreue Gliederung der Beweisfragen.
@@ -461,16 +588,41 @@ Deine Aufgabe:
   final docFiles = files.where((f) => !f.isPhoto).toList();
   final photoFiles = files.where((f) => f.isPhoto).toList();
 
+  // Eigene Normen-Datenbank (RAG) + Stichtags-Abgleich vorschalten
+  final rag = await _fetchWizardNormenRag(
+    ref: ref,
+    docFiles: docFiles,
+    freitextNotizen: freitextNotizen,
+    onStatus: onStatus,
+  );
+
   final introBuf = StringBuffer()
     ..writeln('Bitte werte die folgenden Unterlagen, Fotos und Sachverständigen-Notizen vollständig aus und erstelle den kompletten Gutachten-Datensatz.')
     ..writeln('Anzahl Dokumente: ${docFiles.length}')
     ..writeln('Anzahl Fotos: ${photoFiles.length}');
+
+  if (rag.ausfuehrungsjahr != null) {
+    introBuf.writeln('Ermitteltes Ausführungsjahr (Stichtag): ${rag.ausfuehrungsjahr}');
+  }
 
   if (freitextNotizen.trim().isNotEmpty) {
     introBuf
       ..writeln('\n--- STICHPUNKTE / ORTSTERMIN-NOTIZEN DES SACHVERSTÄNDIGEN ---')
       ..writeln(freitextNotizen.trim())
       ..writeln('--- ENDE NOTIZEN ---\n');
+  }
+
+  if (rag.normenKontext.isNotEmpty) {
+    introBuf
+      ..writeln('\n--- VERIFIZIERTE AUSZÜGE AUS DER EIGENEN NORMEN-DATENBANK (${rag.anzahlChunks} Treffer) ---')
+      ..writeln(rag.normenKontext)
+      ..writeln('--- ENDE NORMEN-DATENBANK ---\n');
+  }
+  if (rag.stichtagHinweise.isNotEmpty) {
+    introBuf
+      ..writeln('--- STICHTAGS-HINWEISE ZU NORMAUSGABEN ---')
+      ..writeln(rag.stichtagHinweise.map((h) => '- $h').join('\n'))
+      ..writeln('--- ENDE STICHTAGS-HINWEISE ---\n');
   }
 
   parts.add(TextPart(introBuf.toString()));

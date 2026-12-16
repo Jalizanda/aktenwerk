@@ -1080,7 +1080,194 @@ export const normChatHttp = onRequest(
       system?: string;
       prompt?: string;
       stream?: boolean;
+      suchbegriffe?: string[];
+      ausfuehrungsjahr?: number;
     };
+
+    if (data.mode === "wizard_rag") {
+      try {
+        const db = getFirestore();
+        const orgId = String(data.orgId ?? "").trim();
+        const ausfuehrungsjahr =
+          typeof data.ausfuehrungsjahr === "number" &&
+          data.ausfuehrungsjahr >= 1980 &&
+          data.ausfuehrungsjahr <= 2035
+            ? data.ausfuehrungsjahr
+            : undefined;
+        const queries = (Array.isArray(data.suchbegriffe) ? data.suchbegriffe : [])
+          .map((q) => String(q ?? "").trim())
+          .filter((q) => q.length >= 4)
+          .slice(0, 10);
+        if (queries.length === 0) {
+          res.json({
+            normenKontext: "",
+            stichtagHinweise: [],
+            gefundeneNormen: [],
+            anzahlChunks: 0,
+          });
+          return;
+        }
+
+        const embeddings = await embedTexts(queries, "RETRIEVAL_QUERY");
+        const validEmbeddings = embeddings.filter(
+          (e) => e && e.length === EMBEDDING_DIMS
+        );
+        if (validEmbeddings.length === 0) {
+          res.json({
+            normenKontext: "",
+            stichtagHinweise: [],
+            gefundeneNormen: [],
+            anzahlChunks: 0,
+          });
+          return;
+        }
+
+        let baseQuery: FirebaseFirestore.Query = db.collection("norm_chunks");
+        if (orgId) {
+          baseQuery = baseQuery.where("orgId", "==", orgId);
+        }
+        const limitPerQ = Math.max(4, Math.ceil(28 / validEmbeddings.length));
+        const vectorSnaps = await Promise.all(
+          validEmbeddings.map((emb) =>
+            baseQuery
+              .findNearest({
+                vectorField: "embedding",
+                queryVector: FieldValue.vector(emb),
+                limit: limitPerQ,
+                distanceMeasure: "COSINE",
+              })
+              .get()
+          )
+        );
+
+        // Round-Robin-Deduplizierung über alle Beweisfragen (max. 24 Top-Chunks)
+        const chunkMap = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+        const maxRank = vectorSnaps.reduce((m, s) => Math.max(m, s.docs.length), 0);
+        for (let rank = 0; rank < maxRank && chunkMap.size < 24; rank++) {
+          for (const s of vectorSnaps) {
+            const doc = s.docs[rank];
+            if (doc && !chunkMap.has(doc.id) && chunkMap.size < 24) {
+              chunkMap.set(doc.id, doc);
+            }
+          }
+        }
+        const selectedChunks = Array.from(chunkMap.values());
+
+        // Metadaten (Ausgabe, gueltigVon, gueltigBis, aktualitaetStatus) aus organizations/{orgId}/normen laden
+        const normIds = Array.from(
+          new Set(
+            selectedChunks
+              .map((c) => c.data().normId)
+              .filter((id): id is number => typeof id === "number")
+          )
+        );
+        const normMetaMap = new Map<number, Record<string, unknown>>();
+        if (orgId && normIds.length > 0) {
+          const refs = normIds.map((nid) =>
+            db.collection("organizations").doc(orgId).collection("normen").doc(String(nid))
+          );
+          const metaSnaps = await db.getAll(...refs);
+          for (const ms of metaSnaps) {
+            if (ms.exists) {
+              const md = ms.data() ?? {};
+              const nid = typeof md.id === "number" ? md.id : parseInt(ms.id, 10);
+              if (Number.isFinite(nid)) normMetaMap.set(nid, md);
+            }
+          }
+        }
+
+        // Auch prüfen, ob es andere Ausgaben derselben Normnummer gibt (Stichtagsprinzip!)
+        const nummernSet = new Set<string>();
+        for (const md of normMetaMap.values()) {
+          const num = String(md.nummer ?? "").trim();
+          if (num) nummernSet.add(num);
+        }
+        const stichtagHinweise: string[] = [];
+        const gefundeneNormen: Record<string, unknown>[] = [];
+        const seenNormKeys = new Set<string>();
+
+        const parseYear = (s: string): number | null => {
+          const m = s.match(/\b(19\d{2}|20\d{2})\b/);
+          return m ? parseInt(m[1], 10) : null;
+        };
+
+        for (const md of normMetaMap.values()) {
+          const nummer = String(md.nummer ?? "").trim();
+          const titel = String(md.titel ?? "").trim();
+          const ausgabe = String(md.ausgabe ?? "").trim();
+          const gueltigVon = String(md.gueltigVon ?? ausgabe).trim();
+          const gueltigBis = String(md.gueltigBis ?? "").trim();
+          const status = String(md.aktualitaetStatus ?? "").trim();
+          const notiz = String(md.aktualitaetNotiz ?? "").trim();
+          const key = `${nummer}|${ausgabe}`;
+          if (seenNormKeys.has(key)) continue;
+          seenNormKeys.add(key);
+
+          let stichtagPassend: boolean | null = null;
+          if (ausfuehrungsjahr) {
+            const yVon = parseYear(gueltigVon);
+            const yBis =
+              !gueltigBis || gueltigBis.toLowerCase() === "heute"
+                ? 2099
+                : parseYear(gueltigBis) ?? 2099;
+            if (yVon !== null) {
+              stichtagPassend = ausfuehrungsjahr >= yVon && ausfuehrungsjahr <= yBis;
+              if (yVon > ausfuehrungsjahr) {
+                stichtagHinweise.push(
+                  `${nummer} (${ausgabe}): Ausgabe erschien erst NACH dem Ausführungsjahr ${ausfuehrungsjahr} — für die Beurteilung der ${ausfuehrungsjahr} erbrachten Leistung ist ggf. die Vorgängerausgabe maßgeblich.`
+                );
+              } else if (gueltigBis && gueltigBis.toLowerCase() !== "heute" && yBis >= ausfuehrungsjahr) {
+                stichtagHinweise.push(
+                  `${nummer} (${ausgabe}, gültig ${gueltigVon} bis ${gueltigBis}): War zum Ausführungsjahr ${ausfuehrungsjahr} gültig, wurde inzwischen aber durch eine neuere Ausgabe ersetzt (${notiz || "neuer Stand"}).`
+                );
+              }
+            }
+          }
+
+          gefundeneNormen.push({
+            id: md.id,
+            nummer,
+            titel,
+            ausgabe,
+            gueltigVon,
+            gueltigBis,
+            aktualitaetStatus: status,
+            stichtagPassend,
+          });
+        }
+
+        const kontextBlocks = selectedChunks.map((c) => {
+          const d = c.data();
+          const nid = typeof d.normId === "number" ? d.normId : -1;
+          const meta = normMetaMap.get(nid);
+          const nummer = String(meta?.nummer ?? d.nummer ?? "").trim();
+          const titel = String(meta?.titel ?? d.titel ?? "").trim();
+          const ausgabe = String(meta?.ausgabe ?? "").trim();
+          const gueltigVon = String(meta?.gueltigVon ?? ausgabe).trim();
+          const gueltigBis = String(meta?.gueltigBis ?? "").trim();
+          const page = d.page ?? 0;
+          const validStr = gueltigVon
+            ? ` · Ausgabe ${ausgabe || gueltigVon}${gueltigBis ? ` (gültig ${gueltigVon}–${gueltigBis})` : ""}`
+            : "";
+          return `[Norm-Datenbank: ${nummer}${titel ? ` – ${titel}` : ""}${validStr} · S. ${page}]\n${String(d.text ?? "").slice(0, 1400)}`;
+        });
+
+        res.json({
+          normenKontext: kontextBlocks.join("\n\n---\n\n"),
+          stichtagHinweise: Array.from(new Set(stichtagHinweise)),
+          gefundeneNormen,
+          anzahlChunks: selectedChunks.length,
+        });
+        return;
+      } catch (err) {
+        logger.error("normChatHttp wizard_rag failed", err);
+        res.status(500).json({
+          error: "internal",
+          message: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+    }
 
     if (data.mode === "direct_json") {
       try {

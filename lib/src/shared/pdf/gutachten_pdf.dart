@@ -3811,22 +3811,40 @@ pw.Widget _buildDynamicMathChunk(String chunk) {
 
 List<pw.Widget> _parseDynamicMathExpression(String expr) {
   final widgets = <pw.Widget>[];
-  final parenFrac = RegExp(r'\(([^()]+)\)\s*\/\s*\(([^()]+)\)');
+  // Erkennt Brüche in allen gängigen Formen:
+  //   (Zähler) / (Nenner) | (Zähler) / Nenner | Zähler / (Nenner) | Zähler / Nenner
+  // Schließt Einheiten (kN/m, N/mm², W/(m²K), €/m²) und Norm-Kürzel (/NA, VOB/C, ETA-07/0211) aus.
+  final fracRe = RegExp(
+    r'(?:\(([^()]+)\)|([A-Za-zÄÖÜäöüßγψΔλσµη][A-Za-z0-9_,^⁰¹²³⁴⁵⁶⁷⁸⁹·]*|\d[\d.,]*))\s*\/\s*(?:\(([^()]+)\)|([A-Za-zÄÖÜäöüßγψΔλσµη][A-Za-z0-9_,^⁰¹²³⁴⁵⁶⁷⁸⁹·]*|\d[\d.,]*))',
+  );
+  const unitPrefixes = {'kn', 'n', 'w', '€', 'eur', 'kg', 'g', 'm', 'cm', 'mm', 'l', 'vob', 'din', 'en', 'iso'};
+  const unitSuffixes = {'m', 'm²', 'm2', 'm³', 'm3', 'mm²', 'mm2', 'cm²', 'cm2', 's', 'h', 'min', 'k', 'm²k', 'na', 'c', 'b', 'a'};
+
   var curr = 0;
-  for (final m in parenFrac.allMatches(expr)) {
-    final before = expr.substring(0, m.end).trim().toLowerCase();
-    if (before.endsWith('w/(m²k)')) continue;
+  for (final m in fracRe.allMatches(expr)) {
+    final numStr = (m.group(1) ?? m.group(2) ?? '').trim();
+    final denStr = (m.group(3) ?? m.group(4) ?? '').trim();
+    if (numStr.isEmpty || denStr.isEmpty) continue;
+
+    final numLow = numStr.toLowerCase();
+    final denLow = denStr.toLowerCase();
+    final isBareBoth = m.group(1) == null && m.group(3) == null;
+    if (denLow == 'm²k' || denLow == 'm2k') continue;
+    if (isBareBoth && (unitPrefixes.contains(numLow) || unitSuffixes.contains(denLow))) {
+      continue;
+    }
+    // Norm- oder Datumsangaben wie 07/0211 oder 1993-1-1/NA nicht als Bruch setzen
+    if (m.start > 0 && expr[m.start - 1] == '-') continue;
+
     if (m.start > curr) {
       widgets.add(_buildDynamicMathChunk(expr.substring(curr, m.start)));
     }
-    final numStr = m.group(1)!.trim();
-    final denStr = m.group(2)!.trim();
     final maxLen = numStr.length > denStr.length ? numStr.length : denStr.length;
     widgets.add(
       _mathFraction(
         _buildDynamicMathChunk(numStr),
         _buildDynamicMathChunk(denStr),
-        minWidth: (maxLen * 4.5).clamp(24.0, 72.0),
+        minWidth: (maxLen * 4.5).clamp(24.0, 76.0),
       ),
     );
     curr = m.end;
